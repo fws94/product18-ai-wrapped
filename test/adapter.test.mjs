@@ -125,6 +125,48 @@ test('IDE context never displaces a human text block or changes the report thres
   }
 });
 
+test('IDE-only selections spread across blocks never count as prompts or unlock cards', async t => {
+  const path = join(await temporary(t), 'selections.jsonl');
+  const selection = ['<ide_selection>', '谢谢，重来。代码', '</ide_selection>']
+    .map(text => ({ type: 'text', text }));
+  const rows = Array.from({ length: 10 }, (_, i) => user('u' + i, selection, `2026-05-${10 + i}T12:00:00Z`));
+  await writeFile(path, rows.map(row => JSON.stringify(row)).join('\n'));
+  const data = await scan([path]);
+  const s = summarize(data, 2026, zone);
+  assert.deepEqual([s.prompts, s.written, s.polite, s.corrections, s.days], [0, 0, 0, 0, 0]);
+  assert.equal(s.topic, undefined);
+  assert.deepEqual(pages(s, true), []);
+  assert.equal(data.messages.length, 10);
+  assert.ok(data.messages.every(m => m.actor_role === 'system_context' && !m.signals));
+});
+
+test('keep only human text beside, between or around inline IDE ranges', () => {
+  const file = '<ide_opened_file>demo.ts</ide_opened_file>';
+  const selection = '<ide_selection>谢谢，重来。代码</ide_selection>';
+  const prompt = '请帮我看看';
+  const expected = collect([user('mixed', prompt)]).messages;
+  for (const text of [file + prompt, prompt + selection, file + prompt + selection,
+    '请帮我' + selection + '看看', '<IDE_SELECTION lang="ts">' + file + '</IDE_SELECTION>' + prompt,
+    '<ide_selection/>' + prompt, '<system-reminder>' + file + '</system-reminder>' + prompt]) {
+    assert.deepEqual(collect([user('mixed', text)]).messages, expected);
+  }
+  // Context may be split anywhere, including inside either delimiter.
+  for (const range of [selection, '<IDE_SELECTION lang="ts">' + file + '</IDE_SELECTION>']) {
+    for (let pos = 1; pos < range.length; pos++) {
+      const blocks = [range.slice(0, pos), range.slice(pos) + prompt].map(text => ({ type: 'text', text }));
+      assert.deepEqual(collect([user('mixed', blocks)]).messages, expected, 'split at ' + pos);
+    }
+  }
+});
+
+test('IDE filtering is confined to one user message and leaves assistant examples intact', () => {
+  const sample = '<ide_selection>示例</ide_selection>';
+  const data = collect([user('incomplete', '<ide_selection>选区未结束'), user('next', '继续'),
+    assistant('reply', sample)]);
+  const s = summarize(data, 2026, zone);
+  assert.deepEqual([s.prompts, s.written, s.received], [1, 2, sample.length]);
+});
+
 test('system reminders spanning text blocks stay out of human and assistant counts', () => {
   const blocks = ['<system-reminder>内部', '谢谢，重来。', '</system-reminder>请帮我看看']
     .map(text => ({ type: 'text', text }));

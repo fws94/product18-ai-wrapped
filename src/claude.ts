@@ -90,16 +90,31 @@ const languages = new Map(Object.entries({
 const contextPrefix = /^<(?:local-command-(?:stdout|stderr|caveat)|command-(?:name|message|args)|task-notification|teammate-message|ide_[\w-]+|system-reminder|user-prompt-submit-hook)\b/iu;
 
 function visible(blocks: string[], role: 'user' | 'assistant') {
+  // Match delimiters on the full message (even a tag can straddle blocks).
+  // Keep block boundaries when filtering command output and joining prose.
+  const text = blocks.join('');
+  const tags = role === 'user'
+    ? /<(\/?)(system-reminder|ide_[\w-]+)(?=[\s/>])[^<>]*>/giu
+    : /<(\/?)(system-reminder)(?=[\s/>])[^<>]*>/giu;
+  const hidden: string[] = [];
   const parts: string[] = [];
-  let inReminder = false;
+  let tag = tags.exec(text);
+  let cursor = 0, end = 0;
   for (const block of blocks) {
-    // A reminder can span blocks, but an IDE or command block should never
-    // suppress a separate human prompt before or after it.
-    const text = inReminder ? '<system-reminder>' + block : block;
-    const part = text.replace(/<system-reminder>[\s\S]*?(<\/system-reminder>|$)/giu, (_, end: string) => {
-      inReminder = !end;
-      return '';
-    }).trim();
+    end += block.length;
+    let part = '';
+    while (tag && tag.index < end) {
+      if (!hidden.length) part += text.slice(cursor, tag.index);
+      const name = tag[2].toLowerCase();
+      if (tag[1]) {
+        if (hidden.at(-1) === name) hidden.pop();
+      } else if (!tag[0].endsWith('/>')) hidden.push(name);
+      cursor = tags.lastIndex;
+      tag = tags.exec(text);
+    }
+    if (!hidden.length && cursor < end) part += text.slice(cursor, end);
+    cursor = Math.max(end, cursor);
+    part = part.trim();
     if (part && (role === 'assistant' || !contextPrefix.test(part))) parts.push(part);
   }
   return parts.join('\n');
@@ -158,7 +173,8 @@ export class ClaudeCollector {
     const texts: string[] = [];
     let reasoning = false;
     for (const [i, block] of parts.entries()) {
-      if (block.type === 'text' && str(block.text)) texts.push(str(block.text));
+      // Preserve whitespace inside a tag split between its name and attributes.
+      if (block.type === 'text' && typeof block.text === 'string' && block.text) texts.push(block.text);
       if (block.type === 'thinking' || block.type === 'redacted_thinking') reasoning = true;
       if (block.type === 'tool_result' && str(block.tool_use_id)) {
         this.results.set(digest(this.meta.source_id, str(block.tool_use_id)), block.is_error === true ? 'error' : 'success');
@@ -200,7 +216,7 @@ export class ClaudeCollector {
     } else if (texts.length) {
       const text = visible(texts, 'user');
       if (text) add('user_human', text);
-      else add('system_context');
+      else if (texts.some(part => part.trim())) add('system_context');
     }
 
     if (!assistant || !m.usage || m.model === '<synthetic>') return;
