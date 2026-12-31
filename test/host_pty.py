@@ -105,8 +105,28 @@ def exercise(folder, action, expected, code, split):
     print(action, 'separate streams' if split else 'terminal', result, 'OK', flush=True)
 
 
+def debug_environment(folder, split):
+    # Never enable child diagnostics with the real test runner's environment.
+    path = folder / 'SYNTHETIC_PRIVATE_PREVIEW.jsonl'
+    path.write_text('{"broken":')
+    env = {'HOME': str(folder), 'XDG_STATE_HOME': str(folder / 'state'),
+           'NODE_DEBUG': 'child_process', 'TEST_MARKER': 'SYNTHETIC_PRIVATE_PREVIEW'}
+    for cmd in [['skills/ai-wrapped/run.mjs'], ['bin/ai-wrapped.mjs', '--caller=host-agent']]:
+        status, outputs = invoke([*cmd, 'generate', '--input', str(path)], env, split)
+        payload = outputs.pop('stdout' if split else 'pty')
+        assert not any(outputs.values()), {k: len(v) for k, v in outputs.items()}
+        assert payload.count(b'\n') == 1 and b'SYNTHETIC_PRIVATE_PREVIEW' not in payload
+        result = json.loads(payload)
+        assert re.fullmatch('[0-9a-f]{32}', result.pop('run_id'))
+        assert result == {'status': 'error', 'error_code': 'diagnostics_enabled'} and status == 1
+        assert not (folder / 'state').exists()
+        print('debug', cmd[0], 'separate streams' if split else 'terminal', 'OK', flush=True)
+
+
 if __name__ == '__main__':
     for separate in [True, False]:
+        with tempfile.TemporaryDirectory(prefix='aw-debug-') as tmp:
+            debug_environment(Path(tmp), separate)
         for scenario, status, code in [('ok', 'ok', None), ('broken', 'error', 'parse_failed'),
                                        ('cancel', 'cancelled', None), ('unavailable', 'error', 'local_ui_unavailable'),
                                        ('close', 'cancelled', None)]:

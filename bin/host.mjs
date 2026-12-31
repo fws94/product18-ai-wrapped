@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { debuglog } from 'node:util';
 
 const codes = new Set(['invalid_arguments', 'parse_failed', 'input_unavailable', 'local_ui_unavailable',
   'browser_unavailable', 'privacy_blocked', 'unsafe_output', 'output_exists', 'unsafe_state',
@@ -11,6 +12,13 @@ const statuses = new Set(['ok', 'cancelled', 'insufficient_data', 'low_sample'])
 // values can cross back to the caller, even if a dependency writes diagnostics.
 export async function runHost(args, worker = new URL('./worker.mjs', import.meta.url)) {
   const run_id = randomBytes(16).toString('hex');
+  // Node configures diagnostics at startup. Sanitizing the child's environment
+  // cannot prevent this parent from logging fork arguments and environment.
+  if (debuglog('child_process').enabled) {
+    process.stdout.write(JSON.stringify({ status: 'error', error_code: 'diagnostics_enabled', run_id }) + '\n');
+    process.exitCode = 1;
+    return;
+  }
   let response = { status: 'error', error_code: 'io_error', run_id };
   try {
     const env = { ...process.env };

@@ -19,5 +19,6 @@ node run.mjs generate
 - `cancelled` 表示用户已取消，停止处理。
 - `insufficient_data` 表示没有可归入目标年份的有效提问，可提示核对年份、时区和日志保留期。
 - `low_sample` 表示未满 3 个活跃日或 10 次提问。可告知用户能单独选择轻记录卡。
+- `diagnostics_enabled` 表示宿主启用了 Node 子进程调试，程序已提前退出。提示用户在启动宿主前关闭 `NODE_DEBUG` 中的 `child_process` 调试后再试。不要输出环境变量。
 - `local_ui_unavailable` 表示本地窗口不可用。请用户在独立终端运行 `node bin/ai-wrapped.mjs generate --caller cli --ui terminal`，保留其指定的年份和隐私选项。
 - 其他错误只解释错误码对应的操作，例如检查本机依赖、输入权限、隐私开关或选择仓库外的新目录。不要返回调试转储。
