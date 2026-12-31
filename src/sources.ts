@@ -57,53 +57,55 @@ async function* lines(path: string, max = 16 * 1024 * 1024) {
   if (rest || skip) yield skip ? null : rest.trim();
 }
 
-function projectRoot(root: string, file: boolean) {
-  const start = file ? dirname(root) : root;
-  for (let dir = start; ; dir = dirname(dir)) {
+function projectRoot(path: string, fallback: string) {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
     if (basename(dir) === 'projects') return dir;
-    if (dirname(dir) === dir) return start;
+    if (dirname(dir) === dir) return fallback;
   }
 }
 
-async function* inputs(paths: string[]) {
-  const scanned = new Set<string>();
-  for (const root of new Set(paths)) {
-    const info = await stat(root);
-    for await (const path of info.isFile() ? [root] : logs(root)) {
-      if (scanned.has(path)) continue;
-      scanned.add(path);
-      yield path;
-    }
-  }
-}
-
-export async function scan(input: string[]): Promise<Dataset> {
-  const data: Dataset = { manifests: [], messages: [], usage: [], tools: [] };
-  const accounts = new Map<string, string[]>();
+async function discover(input: string[]) {
+  const roots = new Set<string>();
   for (const candidate of locations(input)) {
-    let root: string;
     try {
-      root = await realpath(candidate);
+      roots.add(await realpath(candidate));
     } catch (e) {
       if (!input.length && (e as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw new WrappedError('input_unavailable');
     }
+  }
+  const scanned = new Set<string>();
+  const accounts = new Map<string, string[]>();
+  // Canonical parents sort before their descendants. For plain backups the
+  // outermost selected directory wins, but each nested projects tree always
+  // keeps its own account. Only visit files under explicitly selected inputs.
+  for (const root of [...roots].sort()) {
     const info = await stat(root);
     if (!info.isDirectory() && !(info.isFile() && root.endsWith('.jsonl'))) {
       throw new WrappedError('input_unavailable');
     }
-    // Paths inside the same projects tree share one request namespace. Group
-    // only the explicitly supplied inputs, without widening the set of files read.
-    const scope = projectRoot(root, info.isFile());
-    const paths = accounts.get(scope) ?? [];
-    paths.push(root);
-    accounts.set(scope, paths);
+    const fallback = info.isFile() ? dirname(root) : root;
+    for await (const path of info.isFile() ? [root] : logs(root)) {
+      // logs() skips symlinks, so paths under a realpath root are canonical.
+      if (scanned.has(path)) continue;
+      scanned.add(path);
+      const scope = projectRoot(path, fallback);
+      const paths = accounts.get(scope) ?? [];
+      paths.push(path);
+      accounts.set(scope, paths);
+    }
   }
+  return accounts;
+}
+
+export async function scan(input: string[]): Promise<Dataset> {
+  const data: Dataset = { manifests: [], messages: [], usage: [], tools: [] };
+  const accounts = await discover(input);
   let bad = 0, good = 0;
   for (const [scope, paths] of accounts) {
     const meta = manifest(scope, await retention(scope));
     const collector = new ClaudeCollector(meta);
-    for await (const path of inputs(paths)) {
+    for (const path of paths) {
       meta.files++;
       const key = digest(basename(path, '.jsonl'));
       const agent = /(?:^|[\\/])(?:subagents[\\/]|agent-[^\\/]+\.jsonl$)/.test(path) ? key : undefined;

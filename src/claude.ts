@@ -57,6 +57,20 @@ function combine(previous: UsageRecord, next: UsageRecord) {
   };
 }
 
+function combineTool(previous: ToolEventRecord, next: ToolEventRecord): ToolEventRecord {
+  // Use the earliest dated observation for attribution. A sparse duplicate can
+  // fill missing metadata but cannot erase the time or reassign the call.
+  const preferNext = next.timestamp_utc && (!previous.timestamp_utc || next.timestamp_utc < previous.timestamp_utc);
+  const [primary, extra] = preferNext ? [next, previous] : [previous, next];
+  return {
+    ...primary,
+    request_id: primary.request_id ?? extra.request_id,
+    subagent_id: primary.subagent_id ?? extra.subagent_id,
+    language_detected: primary.language_detected ?? extra.language_detected,
+    tool_category: primary.tool_category === 'other' ? extra.tool_category : primary.tool_category,
+  };
+}
+
 function category(name: string): Category {
   switch (name.toLowerCase()) {
     case 'read': case 'grep': case 'glob': case 'ls': return 'file_read';
@@ -73,10 +87,23 @@ const languages = new Map(Object.entries({
   '.cpp': 'C++', '.c': 'C', '.cs': 'C#', '.kt': 'Kotlin', '.md': 'Markdown', '.sh': 'Shell',
 }));
 
-function visible(text: string) {
-  return text.replace(/<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/giu, '').trim();
-}
 const contextPrefix = /^<(?:local-command-(?:stdout|stderr|caveat)|command-(?:name|message|args)|task-notification|teammate-message|ide_[\w-]+|system-reminder|user-prompt-submit-hook)\b/iu;
+
+function visible(blocks: string[], role: 'user' | 'assistant') {
+  const parts: string[] = [];
+  let inReminder = false;
+  for (const block of blocks) {
+    // A reminder can span blocks, but an IDE or command block should never
+    // suppress a separate human prompt before or after it.
+    const text = inReminder ? '<system-reminder>' + block : block;
+    const part = text.replace(/<system-reminder>[\s\S]*?(<\/system-reminder>|$)/giu, (_, end: string) => {
+      inReminder = !end;
+      return '';
+    }).trim();
+    if (part && (role === 'assistant' || !contextPrefix.test(part))) parts.push(part);
+  }
+  return parts.join('\n');
+}
 
 export function manifest(root: string, retentionDays = 30): SourceManifest {
   const scope = digest(root);
@@ -139,11 +166,13 @@ export class ClaudeCollector {
       if (assistant && block.type === 'tool_use') {
         const uid = digest(this.meta.source_id, str(block.id) || digest(session, message, i));
         const extension = extname(str(obj(block.input).file_path)).toLowerCase();
-        this.tools.set(uid, {
+        const current: ToolEventRecord = {
           ...fact, tool_uid: uid, parent_message_id: message, subagent_id: agent,
           tool_category: category(str(block.name)), language_detected: languages.get(extension) ?? null,
           status: 'called',
-        });
+        };
+        const previous = this.tools.get(uid);
+        this.tools.set(uid, previous ? combineTool(previous, current) : current);
       }
     }
     const add = (role: Role, text = '') => {
@@ -161,15 +190,18 @@ export class ClaudeCollector {
         content_sha256: hash, signals: role === 'user_human' ? signals(text) : undefined,
       });
     };
-    const text = visible(texts.join('\n'));
     if (agent) add('subagent_internal');
     else if (internal) add('system_context');
     else if (toolResult) add('tool_result');
     else if (assistant) {
+      const text = visible(texts, 'assistant');
       if (reasoning) add('assistant_reasoning');
       if (text) add('assistant_visible', text);
-    } else if (text && !contextPrefix.test(text)) add('user_human', text);
-    else if (texts.length) add('system_context');
+    } else if (texts.length) {
+      const text = visible(texts, 'user');
+      if (text) add('user_human', text);
+      else add('system_context');
+    }
 
     if (!assistant || !m.usage || m.model === '<synthetic>') return;
     const usage = usageParts(m.usage);

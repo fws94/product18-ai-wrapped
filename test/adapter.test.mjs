@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { locations, scan } from '../dist/sources.js';
-import { summarize } from '../dist/stats.js';
+import { pages, persona, summarize } from '../dist/stats.js';
 import { clock, defaultYear, timestamp } from '../dist/time.js';
 import { assistant, user, units, zone, collect, temporary } from './helpers.mjs';
 
@@ -71,6 +71,97 @@ test('empty, missing and malformed inputs stay distinct and do not trigger fallb
   await assert.rejects(scan([path]), { code: 'input_unavailable' });
   await writeFile(path, '{"broken":\nnot json');
   await assert.rejects(scan([path]), { code: 'parse_failed' });
+});
+
+test('overlapping folder, subfolder, file and alias inputs count one canonical log in either order', async t => {
+  const root = await temporary(t);
+  const backup = join(root, 'backup'), project = join(backup, 'p'), path = join(project, 'session.jsonl');
+  await mkdir(project, { recursive: true });
+  await writeFile(path, [user('one', '继续'), assistant('req', '好')].map(row => JSON.stringify(row)).join('\n'));
+  const all = [project, path, backup];
+  if (process.platform !== 'win32') {
+    const alias = join(root, 'alias.jsonl');
+    await symlink(path, alias);
+    all.push(alias);
+  }
+  const baseline = await scan([backup]);
+  for (const inputs of [[backup, path], [path, backup], all, all.toReversed()]) {
+    const data = await scan(inputs);
+    const s = summarize(data, 2026, zone);
+    assert.deepEqual([s.sourceCount, s.prompts, s.calls, s.total], [1, 1, 1, 12000]);
+    assert.deepEqual(data, baseline);
+  }
+});
+
+test('a common backup folder preserves separate Claude configuration trees and their independent IDs', async t => {
+  const root = await temporary(t);
+  const roots = [join(root, 'personal', 'projects'), join(root, 'work', 'projects')];
+  for (const path of roots) {
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, 'log.jsonl'), [user('one', '继续'), assistant('req', '好')]
+      .map(row => JSON.stringify(row)).join('\n'));
+  }
+  const expected = await scan(roots);
+  for (const inputs of [[root], [root, ...roots], [...roots, root]]) {
+    const data = await scan(inputs);
+    assert.deepEqual(data, expected);
+    const s = summarize(data, 2026, zone);
+    assert.deepEqual([s.sourceCount, s.prompts, s.calls, s.total], [2, 2, 2, 24000]);
+  }
+});
+
+test('IDE context never displaces a human text block or changes the report threshold', () => {
+  const rows = Array.from({ length: 9 }, (_, i) => user('u' + i, '继续', `2026-05-0${i % 3 + 1}T12:00:00Z`));
+  const ide = { type: 'text', text: '<ide_opened_file>The user opened the file demo.ts in the IDE.</ide_opened_file>' };
+  const context = { type: 'text', text: '<ide_selection>谢谢，不对，重来</ide_selection>' };
+  const human = { type: 'text', text: '请帮我看看' };
+  for (const blocks of [[ide, human], [human, ide], [ide, human, context], [human, context, ide]]) {
+    const data = collect([...rows, user('mixed', blocks, '2026-05-03T12:01:00Z'), user('ide', [context, ide])]);
+    const s = summarize(data, 2026, zone);
+    assert.deepEqual([s.days, s.prompts, s.written, s.polite, s.corrections], [3, 10, 23, 1, 0]);
+    assert.deepEqual(pages(s, false), ['P1', 'P2', 'P8']);
+    assert.equal(data.messages.at(-1).actor_role, 'system_context');
+    assert.equal(data.messages.at(-2).signals.opening, '请帮我');
+  }
+});
+
+test('system reminders spanning text blocks stay out of human and assistant counts', () => {
+  const blocks = ['<system-reminder>内部', '谢谢，重来。', '</system-reminder>请帮我看看']
+    .map(text => ({ type: 'text', text }));
+  const data = collect([user('mixed', blocks), user('context', blocks.slice(0, 2)), assistant('reply', blocks)]);
+  const s = summarize(data, 2026, zone);
+  assert.deepEqual([s.prompts, s.written, s.received, s.polite, s.corrections], [1, 5, 5, 1, 0]);
+});
+
+test('an undated tool copy cannot erase a timed call or change the persona', () => {
+  const prompts = Array.from({ length: 12 }, (_, i) => ({
+    ...user('u' + i, '继续', `2026-04-${20 + (i % 4)}T12:00:00Z`), sessionId: 's' + i,
+  }));
+  const calls = ['Read', 'Edit', 'Bash'].map(name => assistant(name, [{ type: 'tool_use', name, id: name }]));
+  const missing = { ...calls.at(-1), timestamp: null };
+  const baseline = collect([...prompts, ...calls]);
+  for (const rows of [[...calls, missing], [missing, ...calls]]) {
+    const data = collect([...prompts, ...rows]);
+    const s = summarize(data, 2026, zone);
+    assert.deepEqual([s.tools, s.toolTypes, s.undated, s.total, persona(s).type], [3, 3, 0, 36000, '实验派']);
+    assert.deepEqual(data.tools.find(r => r.tool_category === 'shell_exec'), baseline.tools.at(-1));
+  }
+});
+
+test('repeated tool observations retain the earliest date and fill in missing details', () => {
+  const early = assistant('read', [{ type: 'tool_use', id: 'same' }], null, '2026-12-31T15:59:59.999Z');
+  const late = assistant('read', [
+    { type: 'tool_use', id: 'same', name: 'Read', input: { file_path: 'example.ts' } },
+  ], null, '2026-12-31T16:00:00Z');
+  for (const rows of [[early, late], [late, early]]) {
+    const data = collect(rows);
+    assert.equal(data.tools.length, 1);
+    assert.equal(data.tools[0].timestamp_utc, early.timestamp);
+    assert.equal(data.tools[0].tool_category, 'file_read');
+    assert.equal(data.tools[0].language_detected, 'TypeScript');
+    assert.equal(summarize(data, 2026, zone).tools, 1);
+    assert.equal(summarize(data, 2027, zone).tools, 0);
+  }
 });
 
 test('human-only signals and visible counts, including mixed tool blocks, retries and system context', () => {
