@@ -30,7 +30,8 @@ node bin/ai-wrapped.mjs generate --caller cli --year 2026 --tz Asia/Shanghai
 - 默认查找本机 Claude Code 日志。传入 `--input` 可以只读指定的目录或 JSONL 文件。1–2 月默认回顾上一年，其余月份默认当年。
 - 至少 3 个活跃日、10 次有效提问才会生成 3 张基础卡。满 30 次增加脾气卡。极少量样本可加 `--allow-mini-card`，零提问不出图。
 - 默认保存到 `~/Downloads/ai-wrapped-YYYY/`，重名时自动另选目录。自定义 `--output` 需指定空目录或新目录，默认拒绝写入 Git 仓库。
-- 没有图形界面时，可在独立终端加 `--ui terminal` 核对文字并确认。无头渲染仍需要浏览器。宿主 Agent 请使用 [AI Wrapped Skill](skills/ai-wrapped/SKILL.md) 的独立入口，避免预览回传。
+- 没有图形界面时，可在独立终端加 `--ui terminal` 核对文字并确认。无头渲染仍需要浏览器。
+- 宿主 Agent 在 macOS / Linux 上请通过 [Skill](skills/ai-wrapped/SKILL.md) 的 `./skills/ai-wrapped/run.sh generate` 或 `./bin/ai-wrapped-host.sh generate` 启动。两者都在 Node 加载模块前清理调试设置。其他平台请按[宿主启动说明](docs/phase-1.md#宿主启动)配置进程环境。
 
 更多选项见 `node bin/ai-wrapped.mjs --help` 和 [Phase 1 使用与验收](docs/phase-1.md)。
 

@@ -14,13 +14,14 @@ const help = `AI Wrapped · 本地年终报告
   ai-wrapped doctor                         检查离线浏览器和渲染环境
   ai-wrapped demo [--preview]               只用内置合成数据，直接保存或先预览
   ai-wrapped generate --caller cli          读取本机 Claude Code 日志并确认导出
+  ./bin/ai-wrapped-host.sh generate         宿主入口，启动 Node 前清理调试设置
   ai-wrapped clean                          只清理异常退出遗留的私有运行目录
 
   --year YYYY                               1–2 月默认上一年，其余月份默认当年
   --tz Asia/Shanghai                        默认系统时区
   --input PATH                              只读指定的 projects 目录或 JSONL，可重复
   --output PATH                             新目录或空目录，默认 ~/Downloads/ai-wrapped-YYYY
-  --caller cli|host-agent                   独立命令行或宿主隔离运行
+  --caller cli                              独立命令行
   --browser auto|chromium|chrome|msedge     优先已安装的 Playwright Chromium
   --ui window|terminal                      默认独立窗口，终端确认仅限独立 CLI
   --keyword 关键词                          封面使用一至两个汉字

@@ -27,7 +27,7 @@ def invoke(command, env, split):
             os.dup2(write, target)
             os.close(write)
         os.chdir(ROOT)
-        os.execve(NODE, [NODE, *command], env)
+        os.execve(command[0], command, env)
     output = {'pty': b'', 'stdout': b'', 'stderr': b''}
     deadline = time.monotonic() + 75
     with selectors.DefaultSelector() as selector:
@@ -62,6 +62,16 @@ def invoke(command, env, split):
     return os.waitstatus_to_exitcode(status), output
 
 
+def receipt(outputs, split):
+    payload = outputs.pop('stdout' if split else 'pty')
+    # Never include captured content in diagnostics, even on a failed check.
+    assert not any(outputs.values()), {k: len(v) for k, v in outputs.items()}
+    assert payload.count(b'\n') == 1 and b'SYNTHETIC_PRIVATE_PREVIEW' not in payload
+    result = json.loads(payload)
+    assert re.fullmatch('[0-9a-f]{32}', result.pop('run_id'))
+    return result
+
+
 def exercise(folder, action, expected, code, split):
     home = folder / 'synthetic-user'
     home.mkdir()
@@ -80,15 +90,11 @@ def exercise(folder, action, expected, code, split):
     if 'PLAYWRIGHT_BROWSERS_PATH' not in env:
         cache = Path.home() / ('Library/Caches' if os.uname().sysname == 'Darwin' else '.cache')
         env['PLAYWRIGHT_BROWSERS_PATH'] = str(cache / 'ms-playwright')
-    entry = 'bin/ai-wrapped.mjs' if action == 'broken' else 'test/host-driver.mjs'
-    status, outputs = invoke([entry, 'generate', '--caller', 'host-agent', '--input', str(logs),
+    entry = ['bin/ai-wrapped-host.sh'] if action == 'broken' else [NODE, 'test/host-driver.mjs', '--caller', 'host-agent']
+    status, outputs = invoke([*entry, 'generate', '--input', str(logs),
                               '--output', str(dest), '--year', '2026'], env, split)
     trace = audit.read_text().splitlines() if audit.exists() else []
-    payload = outputs.pop('stdout' if split else 'pty')
-    assert not any(outputs.values()), outputs
-    assert payload.count(b'\n') == 1, payload
-    result = json.loads(payload)
-    assert re.fullmatch('[0-9a-f]{32}', result.pop('run_id'))
+    result = receipt(outputs, split)
     assert result == ({'status': expected, 'error_code': code} if code else {'status': expected}), (result, trace)
     assert status == int(bool(code)), status
     assert not list((state / 'ai-wrapped' / 'runs').iterdir())
@@ -112,21 +118,48 @@ def debug_environment(folder, split):
     env = {'HOME': str(folder), 'XDG_STATE_HOME': str(folder / 'state'),
            'NODE_DEBUG': 'child_process', 'TEST_MARKER': 'SYNTHETIC_PRIVATE_PREVIEW'}
     for cmd in [['skills/ai-wrapped/run.mjs'], ['bin/ai-wrapped.mjs', '--caller=host-agent']]:
-        status, outputs = invoke([*cmd, 'generate', '--input', str(path)], env, split)
-        payload = outputs.pop('stdout' if split else 'pty')
-        assert not any(outputs.values()), {k: len(v) for k, v in outputs.items()}
-        assert payload.count(b'\n') == 1 and b'SYNTHETIC_PRIVATE_PREVIEW' not in payload
-        result = json.loads(payload)
-        assert re.fullmatch('[0-9a-f]{32}', result.pop('run_id'))
+        status, outputs = invoke([NODE, *cmd, 'generate', '--input', str(path)], env, split)
+        result = receipt(outputs, split)
         assert result == {'status': 'error', 'error_code': 'diagnostics_enabled'} and status == 1
         assert not (folder / 'state').exists()
         print('debug', cmd[0], 'separate streams' if split else 'terminal', 'OK', flush=True)
+
+
+def startup_diagnostics(folder, split):
+    # Start the actual launchers in a path that would identify the synthetic
+    # user in ESM diagnostics. The child gets no variables from the test runner.
+    home = folder / 'synthetic-user'
+    app = home / 'project with spaces'
+    shutil.copytree(ROOT / 'bin', app / 'bin')
+    shutil.copytree(ROOT / 'skills/ai-wrapped', app / 'skills/ai-wrapped')
+    (app / 'dist').symlink_to(ROOT / 'dist', target_is_directory=True)
+    (home / 'skill link').symlink_to(app / 'skills/ai-wrapped', target_is_directory=True)
+    (home / 'node').symlink_to(NODE)
+    path = home / 'SYNTHETIC_PRIVATE_PREVIEW with spaces.jsonl'
+    path.write_text('{"broken":')
+    empty = home / 'empty.jsonl'
+    empty.touch()
+    # Some hosts expose only Node, with no utilities such as dirname in PATH.
+    env = {'HOME': str(home), 'XDG_STATE_HOME': str(home / 'state'), 'PATH': str(home)}
+    for launcher in [home / 'skill link/run.sh', app / 'bin/ai-wrapped-host.sh']:
+        for mode in ['esm', 'esm,child_process', '*', 'child_process']:
+            status, outputs = invoke([str(launcher), 'generate', '--input', str(path)],
+                                     dict(env, NODE_DEBUG=mode), split)
+            assert receipt(outputs, split) == {'status': 'error', 'error_code': 'parse_failed'} and status == 1
+            print('startup', launcher.name, mode, 'separate streams' if split else 'terminal', 'OK', flush=True)
+        # The sentinel option would stop Node before user code. An empty file
+        # verifies the normal (non-error) receipt and exit code also survive.
+        status, outputs = invoke([str(launcher), 'generate', '--input', str(empty)],
+                                 dict(env, NODE_DEBUG_NATIVE='*', NODE_OPTIONS='--synthetic-option'), split)
+        assert receipt(outputs, split) == {'status': 'insufficient_data'} and status == 0
+        print('startup', launcher.name, 'native/options', 'separate streams' if split else 'terminal', 'OK', flush=True)
 
 
 if __name__ == '__main__':
     for separate in [True, False]:
         with tempfile.TemporaryDirectory(prefix='aw-debug-') as tmp:
             debug_environment(Path(tmp), separate)
+            startup_diagnostics(Path(tmp), separate)
         for scenario, status, code in [('ok', 'ok', None), ('broken', 'error', 'parse_failed'),
                                        ('cancel', 'cancelled', None), ('unavailable', 'error', 'local_ui_unavailable'),
                                        ('close', 'cancelled', None)]:
