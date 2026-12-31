@@ -11,7 +11,9 @@ export async function launch(name: BrowserName, headless: boolean) {
       return await chromium.launch({
         channel: channel === 'chromium' ? undefined : channel,
         headless, timeout: 12000,
-        args: ['--disable-background-networking', '--disable-component-update', '--disable-sync',
+        // CPU rasterization keeps SVG texture and glyph antialiasing independent
+        // of the current GPU profile and contention with a separate preview.
+        args: ['--disable-gpu', '--disable-background-networking', '--disable-component-update', '--disable-sync',
           '--disable-extensions', '--no-first-run', '--no-default-browser-check',
           '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-breakpad', '--disable-domain-reliability',
           '--disable-client-side-phishing-detection', '--disable-default-apps', '--disable-translate',
