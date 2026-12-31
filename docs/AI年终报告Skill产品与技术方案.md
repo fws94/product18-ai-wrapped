@@ -234,7 +234,7 @@ erDiagram
 | **Tier 1A：强请求主键** | **仅限具备稳定非空 `request_id` 的源**（Claude Code、OpenAI/Anthropic API 原始日志） | `(source, account_scope, request_id)`（Claude Code 辅以 `(message_id, request_id)`） | 同一 JSONL 被导入两次或流式多块共享同一非空 `request_id` → 主键完全相同，合并/去重保留最完整一条 | 用户隔 10 分钟或隔天发出完全相同的一句“帮我查下这个报错”，底层生成了**不同的非空 `request_id`** → 主键不同，全部保留 |
 | **Tier 1B：无 `request_id` 的会话累计快照流** | **OpenAI Codex CLI**（上游 [`TokenCountEvent`](https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/protocol/src/protocol.rs#L2765-L2769) / [`TokenUsageInfo`](https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/protocol/src/protocol.rs#L2699-L2710) 无 `request_id`，严禁套用 Tier 1A 空 ID 键） | 先按 `(source, account_scope, session_id)` 归并活跃与归档会话副本，再在单会话内按原顺序 `(timestamp_utc, line_index)` 追踪单调累计序列 | ① 同一 `session_id` 在 `sessions/` 与 `archived_sessions/` 重复出现（或归档文件被二次导入）→ 会话级优先去重；② 单会话内心跳重复输出相同 `total_token_usage` → $\Delta = 0$ 跳过 | 同一账号下两个**不同 `session_id`** 的独立会话（均无 `request_id`），即使累计值恰好相同（如均为 `100`），因 `session_id` 隔离，**各自独立计入、绝不碰撞丢弃** |
 | **Tier 2A：会话拓扑与时序主键** | ChatGPT / Claude Web 导出 JSON、Antigravity、Cursor | `(source, account_scope, session_id, message_id, parent_message_id, timestamp_utc, content_sha256)` | 用户在 10 月和 12 月各导出一次 ZIP 并同时拖入解析：重叠历史消息的 `session_id + message_id + timestamp_utc` 全部一致 → 精确去重 | 同一会话中用户连续两次发送完全相同的“继续”：两条记录的 `message_id`、`parent_message_id` 与 `timestamp_utc` 均不相同 → 全部保留 |
-| **Tier 2B：追加日志同消息 ID 顺序重放** | **Gemini CLI JSONL**（无 `request_id`，且补录 `tokens` 时会再次写入相同 `message.id`，参见 [`chatRecordingService.ts`](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1171-L1192)） | 先按 `(source, account_scope, session_id)` 去重重复导入的同文件内容，再按行顺序对同一 `message.id` 执行字段重放合并（非空字段后者覆盖前者），最后仅从终态提取一次 `UsageRecord` | ① 同一消息先写无 `tokens` 行、后写补录 `tokens` 行 → 合并为单条终态记录，既不双算也不丢弃后写入的 `tokens`；② 同一会话文件重复导入 → 终态幂等不变 | 同会话内不同的 `message.id` 或不同 `session_id` 的独立回复 → 各自保留并独立计量 |
+| **Tier 2B：追加日志同消息 ID 顺序重放与回退** | **Gemini CLI JSONL**（无 `request_id`，补录 `tokens` 会再次写入相同 `message.id`，且回退操作会追加 `$rewindTo` 记录，参见 [`chatRecordingService.ts` 补录](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1171-L1192) 与 [`$rewindTo` 读写实现](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1473-L1511)） | 先按 `(source, account_scope, session_id)` 去重重复导入的同文件内容，再按行顺序重放：① 相同 `message.id` 合并终态字段（非空后者覆盖前者）；② 遇到 `{"$rewindTo":"<id>"}` 时将目标消息及其之后消息标为 `is_active_branch=false`（不进入可见字数、提问数、口头禅与复盘素材），但已实际发生的 `UsageRecord` 消耗独立保留 | ① 同一消息先写无 `tokens` 行、后写补录 `tokens` 行 → 合并为单条终态记录；② 回退后的替代消息不与被撤回消息重复计入活跃对话；③ 同一会话文件重复导入 → 终态幂等不变 | 同会话内不同的 `message.id` 或不同 `session_id` 的独立回复 → 各自保留并独立计量 |
 | **Tier 3：无 ID 弱格式降级** | 纯 Markdown / TXT 手动导出 | 文件级 `file_sha256` + 局部上下文指纹 `(logical_file_id, ts_bucket, prev_turn_hash, turn_index, content_sha256)` | 完全相同的文件被重复拖入两遍（文件哈希命中）→ 整文件去重；绝不跨会话按纯文本去重 | 不同日期或不同上下文位置的相同语句 → 全部保留，并在 `SourceManifest` 中标记可信度为 `low` |
 
 #### 其他五大边界规则
@@ -485,12 +485,15 @@ $$\text{分量级价格覆盖率 } \text{pricing\_coverage\_rate} = \frac{T_{\te
 
 依据 `google-gemini/gemini-cli` 的 [`chatRecordingService.ts`（L805–L886 子目录与头记录）](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L805-L886) 与 [`L1171–L1192`（同消息 ID 补录 `tokens`）](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1171-L1192)，v0.39+ 实际写入结构如下：
 
-* **主会话文件样例**（`~/.gemini/tmp/<project_hash>/chats/session-2026-06-09T02-11-4e9dfcd5.jsonl`，完整父 `sessionId = 4e9dfcd5-1111-4222-8333-444455556666`，无 `request_id`，注意 `msg-2` 先写无 `tokens` 行再追加补录 `tokens` 行）：
+* **主会话文件样例**（`~/.gemini/tmp/<project_hash>/chats/session-2026-06-09T02-11-4e9dfcd5.jsonl`，完整父 `sessionId = 4e9dfcd5-1111-4222-8333-444455556666`，无 `request_id`，含 `msg-2` 补录 `tokens` 以及 `$rewindTo` 回退替代消息样例）：
   ```json
   {"sessionId":"4e9dfcd5-1111-4222-8333-444455556666","projectHash":"a1b2c3...","startTime":"2026-06-09T02:11:00.000Z","lastUpdated":"2026-06-09T02:18:12.000Z"}
   {"id":"msg-1","timestamp":"2026-06-09T02:11:05.000Z","type":"user","content":"帮我排查测试失败"}
   {"id":"msg-2","timestamp":"2026-06-09T02:11:18.000Z","type":"gemini","content":"已定位原因..."}
   {"id":"msg-2","timestamp":"2026-06-09T02:11:18.000Z","type":"gemini","content":"已定位原因...","tokens":{"input":1800,"output":320,"cached":1024,"thoughts":210,"total":2330}}
+  {"id":"msg-3","timestamp":"2026-06-09T02:13:00.000Z","type":"user","content":"先别改这个文件，直接重来"}
+  {"$rewindTo":"msg-3"}
+  {"id":"msg-4","timestamp":"2026-06-09T02:13:20.000Z","type":"user","content":"帮我补充回归测试"}
   ```
 * **嵌套子会话文件样例**（子目录使用**完整父 `sessionId`**，即 `~/.gemini/tmp/<project_hash>/chats/4e9dfcd5-1111-4222-8333-444455556666/<subsession-id>.jsonl`）：
   ```json
@@ -498,10 +501,11 @@ $$\text{分量级价格覆盖率 } \text{pricing\_coverage\_rate} = \frac{T_{\te
   {"id":"sub-msg-1","timestamp":"2026-06-09T02:11:10.000Z","type":"user","content":"[delegated task] inspect logs"}
   {"id":"sub-msg-2","timestamp":"2026-06-09T02:11:15.000Z","type":"gemini","content":"found root cause","tokens":{"input":900,"output":150,"cached":0,"thoughts":80,"total":1130}}
   ```
-* **解析、重放与防重复规则（Tier 2B）**：
+* **解析、重放与回退规则（Tier 2B）**：
   1. 通过首行存在 `sessionId` + `projectHash` + `startTime` 识别头记录（不依赖 `"type":"session_metadata"`）；
-  2. **顺序重放同消息 ID 更新**：在单会话内按行顺序对 `msg-2` 执行终态合并（非空字段后者覆盖前者），绝不能像静态去重那样只保留首行而丢弃后写入的 `tokens`；终态提取一次用量（主会话 `2,330` + 子会话 `1,130` = **`3,460`**），重复导入同一批文件终态幂等仍为 `3,460`；
-  3. 子会话 `UsageRecord` 标记 `subagent_session_id="sub-9f8e7d..."` 且全局只计一次（若父文件已汇总子会话用量则扣除避免双算）；子会话中的 `type:"user"` 委派指令映射为 `actor_role="subagent_internal"`，**绝不计入 `user_human`（本样例真实人类提问恒为 `1` 次）**。
+  2. **顺序重放同消息 ID 更新**：在单会话内按行顺序对 `msg-2` 执行终态合并（非空字段后者覆盖前者），绝不能只保留首行而丢弃后写入的 `tokens`；终态提取一次用量（主会话 `2,330` + 子会话 `1,130` = **`3,460`**），重复导入同一批文件终态幂等仍为 `3,460`；
+  3. **`$rewindTo` 回退与真实消耗分离**：依据上游 [`read` 回放实现](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L324-L354)，遇到 `{"$rewindTo":"msg-3"}` 时将 `msg-3` 及其之后记录从当前活跃分支移出（`is_active_branch=false`，不进入可见字数、提问次数、口头禅或复盘素材），因此本样例当前活跃 `user_human` 提问为 **`2` 次（`msg-1` + `msg-4`，而非 3 次）**；若被回退区间内曾实际发生模型调用，其 `UsageRecord` 消耗仍独立按请求保留；
+  4. 子会话 `UsageRecord` 标记 `subagent_session_id="sub-9f8e7d..."` 且全局只计一次（若父文件已汇总子会话用量则扣除避免双算）；子会话中的 `type:"user"` 委派指令映射为 `actor_role="subagent_internal"`，**绝不计入 `user_human`**。
 
 ---
 
@@ -598,9 +602,9 @@ $$\text{分量级价格覆盖率 } \text{pricing\_coverage\_rate} = \frac{T_{\te
 | **T11** | **Phase 1** | **隐私隐藏开关与二次扫描** | 开启 `--hide-exact-dates --hide-late-night-time --hide-catchphrases` + 注入模拟 `sk-test...` | 成品卡片与配文中零精确月日、零凌晨分钟、零原始口头禅；`Output Privacy Linter` 拦截模拟密钥 |
 | **T12a** | **Phase 1** | **半开跨年边界归年单测** | `--tz Asia/Shanghai` 下向归年切片引擎输入 `2026-12-31T15:59:59.500Z`（本地 `23:59:59.500`）与 `2026-12-31T16:00:00.000Z`（本地 `2027-01-01 00:00:00.000`） | 严格断言前者归入 `2026`、后者归入 `2027`，零漏判、零双计 |
 | **T12b** | **Phase 1** | **像素精确性与动态年份成图** | 为 `2026` 与 `2027` 两年分别提供满足起底条件的合成样本（每年 `≥3` 活跃日、`≥10` 条有效人类提问），分别以 `--year 2026` / `2027` 渲染 | 输出 PNG 实测尺寸严格 `1080 × 1440 px`（`540×720 @ 2x`）；标题、次年签（`2027` / `2028`）与话题标签动态匹配，无硬编码残留 |
-| **T12c** | **Phase 2** | **跨年累计快照差分** | Codex 跨年会话样本：快照 $S_0=1000$ 位于 `2026-12-31T15:59:59.500Z`，$S_1=1300$ 位于 `2026-12-31T16:00:00.000Z`（若 Phase 1 提前做差分算法单测，注明直接输入归一化记录） | 严格断言 `2026` 归属累计 `1000`，`2027` 仅归属增量 `300` |
+| **T12c** | **Phase 2** | **跨年累计快照差分** | 显式固定 **`--tz Asia/Shanghai`**，使用**从零开始、无更早用量且无父会话继承基线的完整 Codex 会话**：快照 $S_0=1000$ 位于 `2026-12-31T15:59:59.500Z`，$S_1=1300$ 位于 `2026-12-31T16:00:00.000Z`（确保在 UTC 的 CI 环境中单独运行结果一致；若 Phase 1 提前做差分算法单测，注明直接输入归一化记录） | 严格断言 `2026` 归属累计 `1,000`，`2027` 仅归属增量 `300` |
 | **T13** | **Phase 4** | **Cursor 实时 SQLite WAL 一致读取** | 合成 SQLite WAL 库：写入第 1 条并 checkpoint，再提交第 2 条但保持写连接打开不 checkpoint | 扫描过程无锁死且**精确读出 2 条已提交记录**（验证未使用 `immutable=1` 或仅复制主文件导致漏读） |
-| **T14** | **Phase 4** | **Gemini CLI 头识别、同 ID 补录与子会话** | 8.3 节样例：v0.39+ 主会话无 `"type":"session_metadata"` 且 `msg-2` 先写无 `tokens`、后追加同 `id` 补录 `total=2330`；子会话置于 `chats/<完整父sessionId>/<subsession-id>.jsonl` 且 `total=1130`；随后重复导入同一批文件 | 准确解析主/子会话元数据与顺序重放更新；**主子合计吞吐严格等于 `3,460`**、**`user_human` 提问严格为 `1` 次**；重复导入结果幂等不变 |
+| **T14** | **Phase 4** | **Gemini CLI 头识别、同 ID 补录、`$rewindTo` 回退与子会话** | 8.3 节样例：v0.39+ 主会话无 `"type":"session_metadata"`、`msg-2` 先无 `tokens` 后补录 `total=2330`、随后追加 `msg-3` + `{"$rewindTo":"msg-3"}` + 替代消息 `msg-4`；子会话置于 `chats/<完整父sessionId>/<subsession-id>.jsonl` 且 `total=1130`；随后重复导入同一批文件 | 准确解析主/子会话元数据、同 ID 补录与 `$rewindTo` 回退：**主子合计吞吐严格等于 `3,460`**、**活跃 `user_human` 提问严格为 `2` 次（`msg-1` + `msg-4`，被回退的 `msg-3` 不进入口头禅/可见字数/复盘素材）**；若被回退区间存在已发生模型调用则其用量独立保留；重复导入结果幂等不变 |
 
 ---
 
@@ -686,6 +690,6 @@ $$\text{分量级价格覆盖率 } \text{pricing\_coverage\_rate} = \frac{T_{\te
 10. SQLite URI `immutable` 约束与 WAL 官方文档：https://www.sqlite.org/uri.html#uriimmutable 、https://www.sqlite.org/wal.html
 11. `ccusage` 开源仓库（Claude Code / Codex 计量与去重参考）：https://github.com/ryoppippi/ccusage
 12. OpenAI Codex CLI 源码（`TokenCountEvent` / `TokenUsageInfo`）：https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/protocol/src/protocol.rs#L2699-L2769
-13. Google Gemini CLI 源码（`chatRecordingService.ts` 子目录命名、头记录与同消息 ID 补录）：https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L805-L886 、https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1171-L1192
+13. Google Gemini CLI 源码（`chatRecordingService.ts` 子目录命名、头记录、同消息 ID 补录与 `$rewindTo` 回退读写）：https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L805-L886 、https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1171-L1192 、https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L324-L354 、https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/services/chatRecordingService.ts#L1473-L1511
 14. Python 标准库 PTY 文档（控制终端与伪终端主端捕获说明）：https://docs.python.org/3/library/pty.html
 15. 开源 AI Wrapped 竞品参考（`akshayvkt/aiwrapped`）：https://github.com/akshayvkt/aiwrapped
