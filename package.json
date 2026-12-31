@@ -1,0 +1,34 @@
+{
+  "name": "ai-wrapped",
+  "version": "0.1.0",
+  "private": true,
+  "description": "从本机 Claude Code 日志离线生成中文 AI 年终报告和分享卡片",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "bin": {
+    "ai-wrapped": "bin/ai-wrapped.mjs"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node bin/ai-wrapped.mjs",
+    "doctor": "node bin/ai-wrapped.mjs doctor --caller cli",
+    "demo": "node bin/ai-wrapped.mjs demo --caller cli",
+    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
+    "test:pty": "npm run build && python3 test/host_pty.py",
+    "test:ccusage": "npm run build && node scripts/check-ccusage.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/noto-sans-sc": "6.0.2",
+    "@fontsource-variable/noto-serif-sc": "6.0.2",
+    "@fontsource-variable/space-grotesk": "6.0.2",
+    "playwright-core": "1.66.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "ccusage": "20.1.7",
+    "typescript": "5.9.3"
+  }
+}
