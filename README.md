@@ -1,8 +1,38 @@
-# product18-ai-wrapped
+# AI Wrapped · 我的 AI 年终报告
 
-> **你的 AI 年终报告 Skill —— 纯本地默认 · 跨源可信计量 · 网易云杂志风 3:4 多图卡片**
+把本机 **Claude Code** 日志做成一组中文年报。先在独立窗口检查卡片和配文，确认后保存 3–4 张 `1080 × 1440` PNG 和两份配文。统计、预览和渲染均可断网运行，无需模型密钥，不会自动发布。
 
-一个面向中文社交生态（小红书 / 微信朋友圈）打造的开源 AI Agent Skill 与离线 CLI 工具：默认在**纯本地离线环境**下扫描并合并你的多平台 AI 使用记录，经严格隐私脱敏与三层可信计量，根据实际数据完整度动态生成 **3–8 张网易云杂志风格 3:4 高清卡片（`540×720 @ 2x` → 精确 `1080×1440 px`）** 与 **可直接复制的分享配文**（所有年份、次年祝语与话题标签均动态计算）。
+当前可用的是 **Phase 1 本地版**。支持年度封面、算力或文字账单、人机脾气、年度人格封底。其他平台、费用估算、AI 增强和完整 8 卡仍在规划中。
+
+![四张年报卡片，全部由内置合成日志生成](docs/phase-1-sample.jpg)
+
+## 快速开始
+
+需要 Node.js 22.14 或更高版本，以及已安装的 Chrome、Edge 或 Playwright Chromium。首次安装依赖需要网络或可用的 npm 缓存。
+
+```sh
+npm ci
+npm run build
+npm run doctor
+npm run demo -- --year 2026 --tz Asia/Shanghai
+```
+
+`doctor` 和 `demo` 只用内置合成数据。前者验证浏览器能否离线出图，后者将样例保存到下载目录。希望先看预览时，在演示命令末尾加 `--preview`。如果没有可用浏览器，可以在联网时运行 `npx --no-install playwright-core install chromium`。
+
+## 生成自己的报告
+
+在独立终端的项目目录运行以下命令。预览页可以修改封面关键词，隐藏具体月日、深夜时刻、常聊话题和高频开场白。改动后需重新确认才会写入成品。
+
+```sh
+node bin/ai-wrapped.mjs generate --caller cli --year 2026 --tz Asia/Shanghai
+```
+
+- 默认查找本机 Claude Code 日志。传入 `--input` 可以只读指定的目录或 JSONL 文件。1–2 月默认回顾上一年，其余月份默认当年。
+- 至少 3 个活跃日、10 次有效提问才会生成 3 张基础卡。满 30 次增加脾气卡。极少量样本可加 `--allow-mini-card`，零提问不出图。
+- 默认保存到 `~/Downloads/ai-wrapped-YYYY/`，重名时自动另选目录。自定义 `--output` 需指定空目录或新目录，默认拒绝写入 Git 仓库。
+- 没有图形界面时，可在独立终端加 `--ui terminal` 核对文字并确认。无头渲染仍需要浏览器。宿主 Agent 请使用 [AI Wrapped Skill](skills/ai-wrapped/SKILL.md) 的独立入口，避免预览回传。
+
+更多选项见 `node bin/ai-wrapped.mjs --help` 和 [Phase 1 使用与验收](docs/phase-1.md)。
 
 ---
 
@@ -42,7 +72,7 @@
 ## 研发路线（V2.2 Roadmap）
 
 - [x] **Design V2.2**：完成竞品与官方文档调研、首轮独立审核与 PR #1 两轮复审修订、V2.2 产品与技术方案定型
-- [ ] **Phase 1（端到端 MVP）**：三层数据模型契约、PTY 安全零路径隐私隔离内核、Claude Code 主力数据源、`1080×1440` 渲染器与 4 张最小可分享核心卡（P1 / P2 / P4 / P8）
+- [x] **Phase 1（本地 MVP）** 已实现 Claude Code 单源统计、宿主隔离、独立预览、P1 / P2 / P4 / P8 与配文导出。已用合成样本完成本地验收，真实用户体验待验证。
 - [ ] **Phase 2（多源与可信计量）**：接入 ChatGPT 导出（含分片与内容识别）、Claude Web、Codex（含归档、`.zst` 与无 `request_id` 会话级差分）、Antigravity；落地分级去重、分档离线价格目录、交集对齐保护与 3–6 卡动态降级
 - [ ] **Phase 3（AI 增强与完整 8 卡）**：上线 `ai-enhanced` 模式与独立本地 UI 门禁 A（冻结请求直发 + 无历史/零工具独立推理 + Ollama 本地校验）、完整 8 张卡片（含 P6 演变与 P7 离线/增强年度回信）、32 种复合人格与反套话校验
 - [ ] **Phase 4（长尾生态与传播闭环）**：接入 Cursor（实时 WAL 一致性读取）/ Gemini CLI（同 ID 补录重放 + 嵌套子会话）/ 国内平台补充、三档导出与中文落地页、开源发布
