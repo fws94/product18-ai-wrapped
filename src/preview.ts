@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
+import { isDeepStrictEqual } from 'node:util';
 import type { Browser, Page } from 'playwright-core';
 import { load, offline } from './browser.js';
 import { compose, type Report } from './cards.js';
@@ -24,9 +25,10 @@ const switches = [
   ['hideTopics', '隐藏常聊话题'], ['hideCatchphrases', '隐藏高频开场白'],
 ] as const;
 
-function warnings({ stats: s, allowInRepo }: Proof) {
+function warnings({ stats: s, allowInRepo, synthetic }: Proof) {
   return [
-    `本次统计来自 ${s.sourceCount} 处 Claude Code 日志。清理周期设置或默认值为 ${s.retention.join(' / ')} 天，记录可能不完整。`,
+    synthetic ? '本次只使用 Claude Code 合成样例，未读取个人日志。' :
+      `本次统计来自 ${s.sourceCount} 处 Claude Code 日志。清理周期设置或默认值为 ${s.retention.join(' / ')} 天，记录可能不完整。`,
     ...(s.skipped || s.undated ? [`跳过 ${s.skipped} 条异常数据。另有 ${s.undated} 条记录缺少时间，未计入年度统计。`] : []),
     ...(allowInRepo ? ['你已允许写入 Git 仓库，请勿提交私人报告。'] : []),
   ];
@@ -61,10 +63,10 @@ function previewBody(proof: Proof, privacy: Privacy, report: Report, message: st
   return intro.value + images + outro.value;
 }
 
-async function choose(page: Page) {
+async function choose(page: Page, rendered: Privacy) {
   // No executable code in the generated HTML. Attach fixed local controls via
   // Playwright's private pipe rather than serving a page over a listening port.
-  return page.evaluate(() => new Promise<{ action: string; privacy: Privacy }>(resolve => {
+  return page.evaluate(initial => new Promise<{ action: string; privacy: Privacy }>(resolve => {
     const input = (id: string) => document.getElementById(id) as HTMLInputElement;
     const settings = () => ({
       keyword: input('keyword').value.trim(), hideTopics: input('hideTopics').checked,
@@ -72,23 +74,31 @@ async function choose(page: Page) {
       hideLateNightTime: input('hideLateNightTime').checked,
       hideExactDates: input('hideExactDates').checked,
     });
-    const initial = JSON.stringify(settings());
-    const changed = () => initial !== JSON.stringify(settings());
-    document.oninput = () => {
-      input('confirm').textContent = changed() ? '先查看改动' : '确认并保存';
-      input('notice').textContent = changed() ? '更新预览后，再确认保存。' : '';
+    const keys = Object.keys(initial) as (keyof Privacy)[];
+    const changed = (current: Privacy) => keys.some(key => current[key] !== initial[key]);
+    const sync = () => {
+      const dirty = changed(settings());
+      input('confirm').textContent = dirty ? '先查看改动' : '确认并保存';
+      input('notice').textContent = dirty ? '更新预览后，再确认保存。' : '';
     };
+    document.oninput = sync;
+    // The form is already visible while fonts load. Respect edits made before
+    // listeners were installed, both on initial load and on every refresh.
+    if (changed(settings())) sync();
     for (const id of ['refresh', 'confirm', 'cancel']) {
       input(id).onclick = () => {
-        const action = id === 'confirm' && changed() ? 'refresh' : id;
-        for (const button of document.querySelectorAll('button')) button.disabled = true;
+        const privacy = settings();
+        const action = id === 'confirm' && changed(privacy) ? 'refresh' : id;
+        for (const control of document.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button,input')) {
+          control.disabled = true;
+        }
         input('notice').textContent = action === 'confirm' ? '正在本机生成图片…' : '';
-        resolve({ action, privacy: settings() });
+        resolve({ action, privacy });
       };
     }
     document.onkeydown = event => { if (event.key === 'Escape') input('cancel').click(); };
     document.body.dataset.ready = 'true';
-  }));
+  }), rendered);
 }
 
 export async function review(browser: Browser, proof: Proof, save: (report: Report) => Promise<void>) {
@@ -105,9 +115,10 @@ export async function review(browser: Browser, proof: Proof, save: (report: Repo
       await load(page, previewBody(proof, privacy, report, notice), style);
       if (blocked.length) throw new WrappedError('local_ui_unavailable');
       displayed = true;
-      const result = await choose(page);
+      const rendered = { ...privacy, keyword: report.word };
+      const result = await choose(page, rendered);
       if (result.action === 'cancel') return false;
-      if (result.action === 'confirm') break;
+      if (result.action === 'confirm' && isDeepStrictEqual(result.privacy, rendered)) break;
       try {
         const updated = compose(proof.stats, result.privacy, proof.mini, proof.terms, proof.synthetic);
         report = updated;

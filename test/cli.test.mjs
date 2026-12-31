@@ -67,6 +67,20 @@ test('T04 real CLI rejects an in-repo target before opening UI, respects --redac
   assert.equal(existsSync(join(root, 'out')), false);
 });
 
+test('each repeated --redact-terms group blocks export independently', async t => {
+  const root = await temporary(t);
+  const dest = join(root, 'private');
+  for (let i = 0; i < 3; i++) {
+    const words = ['甲乙', '丙丁', '戊己'];
+    words[i] = '远航, 青山 ,青山';
+    const result = run(root, ['demo', '--keyword', '青山', '--output', dest,
+      ...words.flatMap(group => ['--redact-terms', group])]);
+    assert.equal(existsSync(dest), false);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /隐私检查未通过/);
+  }
+});
+
 test('T12b CLI demo reads no user inputs and writes only PNGs and copy with a dynamic year', async t => {
   const root = await temporary(t);
   const path = join(root, 'wrapped');
@@ -88,6 +102,8 @@ test('T12b CLI demo reads no user inputs and writes only PNGs and copy with a dy
     if (name.endsWith('.png')) assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1080, 1440]);
     else {
       assert.match(bytes.toString(), /2027/);
+      assert.match(bytes.toString(), /合成样例/);
+      assert.doesNotMatch(bytes.toString(), /本机可读/);
       assert.doesNotMatch(bytes.toString(), /2026|02:40|请帮我|代码调试|10 月/);
     }
   }

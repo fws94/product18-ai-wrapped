@@ -79,6 +79,31 @@ test('only matching openings repeated 3+ times qualify and shares never include 
   assert.match(reportText(r), /我的提问习惯/);
 });
 
+test('the full-period late-night count is distinct from the peak day in share copy', () => {
+  const s = summarize(demo(2026), 2026, zone);
+  assert.deepEqual([s.peakCount, s.night], [8, 34]);
+  for (const hideExactDates of [false, true]) {
+    const r = compose(s, { ...defaults, hideExactDates, hideLateNightTime: true }, false, []);
+    assert.match(r.xhs, /8 个问题。\n整段记录里，深夜提问共 34 次。/);
+    assert.doesNotMatch(r.xhs, /其中有|02:40/);
+  }
+  const dayOnly = compose(sample(12, 4), { ...defaults, hideLateNightTime: true }, false, []);
+  assert.doesNotMatch(dayOnly.xhs, /深夜提问/);
+});
+
+test('synthetic provenance survives sharing either caption on its own', () => {
+  const s = summarize(demo(2026), 2026, zone);
+  const real = compose(s, defaults, false, []);
+  const synthetic = compose(s, defaults, false, [], true);
+  assert.match(real.xhs, /本机可读/);
+  assert.doesNotMatch(reportText(real), /合成样例/);
+  for (const caption of [synthetic.xhs, synthetic.wechat]) {
+    assert.match(caption, /合成样例/);
+    assert.doesNotMatch(caption, /本机可读/);
+  }
+  assert.equal(synthetic.wechat.split('\n').length, 3);
+});
+
 test('the same report is deterministic, with dynamic titles and exactly 3 WeChat lines', () => {
   const s = summarize(demo(2027), 2027, zone);
   const r = compose(s, defaults, false, []);

@@ -1,5 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { launch, offline, load, render, validateSize } from '../dist/browser.js';
 import { compose } from '../dist/cards.js';
 import { html } from '../dist/html.js';
@@ -7,7 +9,8 @@ import { defaults } from '../dist/model.js';
 import { demo } from '../dist/demo.js';
 import { summarize } from '../dist/stats.js';
 import { review } from '../dist/preview.js';
-import { sample, zone } from './helpers.mjs';
+import { destination, publish } from '../dist/storage.js';
+import { sample, temporary, zone } from './helpers.mjs';
 
 let browser;
 before(async () => { browser = await launch('auto', true); });
@@ -136,6 +139,82 @@ test('editing the local proof requires a new confirmation, invalid edits stay lo
     assert.equal(await interaction, true);
     assert.equal(saved.word, '新知');
     assert.equal(saved.xhs, preview);
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await interaction.catch(() => {});
+  }
+});
+
+test('edits while loading the initial and refreshed preview must be shown before saving', async t => {
+  const output = await destination(join(await temporary(t), 'saved'), 2026, false);
+  const proof = { stats: summarize(demo(2026), 2026, zone), privacy: defaults,
+    mini: false, terms: [], output, allowInRepo: false, synthetic: true };
+  const opened = Promise.withResolvers();
+  const driver = {
+    isConnected: () => browser.isConnected(),
+    async newContext(options) {
+      const context = await browser.newContext(options);
+      context.on('page', page => {
+        // Deterministically exercise the interval between DOM creation and
+        // binding handlers after fonts.ready, independent of the font cache.
+        const setContent = page.setContent.bind(page);
+        let renders = 0;
+        page.setContent = async (...args) => {
+          await setContent(...args);
+          if (++renders <= 2) await page.evaluate(n => {
+            if (n === 1) document.querySelector('#hideExactDates').click();
+            else {
+              document.querySelector('#hideLateNightTime').click();
+              document.querySelector('#keyword').value = '新知';
+            }
+          }, renders);
+        };
+        opened.resolve(page);
+      });
+      return context;
+    },
+  };
+  const saves = [];
+  const interaction = review(driver, proof, async report => {
+    saves.push(report);
+    await publish(output, false, 2026, report, await render(browser, report, []), []);
+  });
+  const page = await Promise.race([opened.promise, interaction]);
+  assert.notEqual(typeof page, 'boolean', 'preview never opened');
+  page.setDefaultTimeout(15000);
+  const preview = page.locator('pre').first();
+  try {
+    await page.waitForSelector('body[data-ready=true]');
+    assert.match(await page.textContent('.panel'), /合成样例，未读取个人日志/);
+    assert.equal(await page.isChecked('#hideExactDates'), true);
+    assert.match(await preview.textContent(), /10 月 8 日/);
+    assert.equal(await page.textContent('#confirm'), '先查看改动');
+    await page.click('#confirm');
+    await page.waitForSelector('body[data-ready=true] pre:has-text("最忙的那天")');
+    assert.equal(saves.length, 0);
+    assert.equal(await page.isChecked('#hideLateNightTime'), true);
+    assert.match(await preview.textContent(), /02:40/);
+    assert.equal(await page.textContent('#confirm'), '先查看改动');
+    await page.click('#confirm');
+    await page.waitForSelector('body[data-ready=true] .word:has-text("新知")');
+    assert.equal(saves.length, 0);
+    const shown = await preview.textContent();
+    assert.doesNotMatch(shown, /10 月 8 日|2026\.10\.02|02:40/);
+    assert.equal(await page.textContent('#confirm'), '确认并保存');
+    // A change without an input event must still be caught at click time.
+    await page.evaluate(() => { document.querySelector('#hideCatchphrases').checked = true; });
+    await page.click('#confirm');
+    await page.waitForSelector('body[data-ready=true] .note-title:has-text("我的提问习惯")');
+    assert.equal(saves.length, 0);
+    const final = await preview.textContent();
+    await page.click('#confirm');
+    await page.click('#done');
+    assert.equal(await interaction, true);
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].xhs, final);
+    assert.equal(await readFile(join(output, '2026-xiaohongshu.txt'), 'utf8'), final + '\n');
+    assert.match(await readFile(join(output, '2026-wechat.txt'), 'utf8'), /新知/);
+    assert.doesNotMatch(JSON.stringify(saves[0]), /10 月 8 日|2026\.10\.02|02:40|请帮我/);
   } finally {
     if (!page.isClosed()) await page.close();
     await interaction.catch(() => {});

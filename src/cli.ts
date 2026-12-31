@@ -25,7 +25,7 @@ const help = `AI Wrapped · 本地年终报告
   --ui window|terminal                      默认独立窗口，终端确认仅限独立 CLI
   --keyword 关键词                          封面使用一至两个汉字
   --hide-exact-dates  --hide-late-night-time  --hide-catchphrases  --hide-topics
-  --redact-terms 名称,代号                  终稿命中时阻止导出
+  --redact-terms 名称,代号                  可重复，任一词命中即阻止导出
   --allow-mini-card                         低样本时仅生成一张，零提问仍不生成
   --allow-in-repo                           允许写入 Git 工作区，仅限独立 CLI
   --help                                    显示帮助`;
@@ -54,7 +54,8 @@ function parse(args: string[], caller: Caller) {
     caller: string, mode: string, input: { type: 'string', multiple: true }, year: string,
     tz: string, output: string, browser: string, ui: string, keyword: string,
     'hide-exact-dates': flag, 'hide-late-night-time': flag, 'hide-catchphrases': flag,
-    'hide-topics': flag, 'redact-terms': string, 'allow-mini-card': flag, 'allow-in-repo': flag,
+    'hide-topics': flag, 'redact-terms': { type: 'string', multiple: true },
+    'allow-mini-card': flag, 'allow-in-repo': flag,
     preview: flag, help: { type: 'boolean', short: 'h' },
   } });
   const command = v.help || !args.length ? 'help' : positionals[0] ?? 'generate';
@@ -83,7 +84,7 @@ function parse(args: string[], caller: Caller) {
   };
   return { command, zone, year, browser: browser as BrowserName, ui, inputs, privacy,
     allow: Boolean(v['allow-in-repo']), mini: Boolean(v['allow-mini-card']), output: v.output,
-    terms: (v['redact-terms'] ?? '').split(',').map(t => t.trim()).filter(Boolean),
+    terms: [...new Set((v['redact-terms'] ?? []).flatMap(group => group.split(',')).map(t => t.trim()).filter(Boolean))],
     preview: v.preview };
 }
 
@@ -103,7 +104,7 @@ async function generate(o: Options, log: Log): Promise<Status> {
     return 'low_sample';
   }
   const output = await destination(o.output, o.year, o.allow);
-  const proof: Proof = { stats: s, output, privacy: o.privacy, terms: o.terms, mini: o.mini, allowInRepo: o.allow };
+  const proof: Proof = { stats: s, output, privacy: o.privacy, terms: o.terms, mini: o.mini, allowInRepo: o.allow, synthetic };
   const draft = compose(s, proof.privacy, proof.mini, proof.terms, synthetic);
   const save = async (report: Report) => {
     const browser = await launch(o.browser, true);
@@ -125,7 +126,7 @@ async function generate(o: Options, log: Log): Promise<Status> {
   } else {
     const browser = await launch(o.browser, false);
     try {
-      if (!await review(browser, { ...proof, synthetic }, save)) return 'cancelled';
+      if (!await review(browser, proof, save)) return 'cancelled';
     } finally {
       await browser.close().catch(() => {});
     }

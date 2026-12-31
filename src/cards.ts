@@ -132,10 +132,10 @@ function back(s: Stats) {
       <div>${who.wish}</div></div>`;
 }
 
-function copy(s: Stats, p: Privacy, word: string, mini: boolean) {
+function copy(s: Stats, p: Privacy, word: string, mini: boolean, demo: boolean) {
   const intro = `${s.days} 天，${fmt(s.prompts)} 次提问。`;
   const peak = p.hideExactDates ? '最忙的那天' : `${Number(s.peakDay.slice(5, 7))} 月 ${Number(s.peakDay.slice(8))} 日`;
-  const night = !s.night ? '' : p.hideLateNightTime ? `其中有 ${s.night} 次提问在深夜。` :
+  const night = !s.night ? '' : p.hideLateNightTime ? `整段记录里，深夜提问共 ${s.night} 次。` :
     `深夜的对话里，最晚的一条提问出现在 ${s.latest}。`;
   const line = mini ? '几次简短的碰面，也值得留个纪念。' : persona(s).verdict;
   const topic = !p.hideTopics && s.topic ? `常聊的话题里，有一项是「${s.topic}」。` : '';
@@ -145,12 +145,14 @@ function copy(s: Stats, p: Privacy, word: string, mini: boolean) {
     `01  我的 ${s.year}，藏在 ${fmt(s.prompts)} 次提问里`,
     `02  我和 AI 的 ${s.days} 天`, `03  写给自己的年度关键词，叫「${word}」`,
     '', `翻过这份记录，我给 ${s.year} 选了一个词，叫「${word}」。`,
-    `${peak}，我向 AI 提了 ${s.peakCount} 个问题。${night}`, line,
+    `${peak}，我向 AI 提了 ${s.peakCount} 个问题。`, ...[night].filter(Boolean), line,
     ...[topic, phrase].filter(Boolean), '', '你最常用哪句话和 AI 打招呼？', '',
     `#AI年终报告 #${s.year}年度总结 #AI工具`,
-    `仅统计本机可读的 Claude Code 记录（${range(s, p)}）。`,
+    demo ? `Claude Code 合成样例（${range(s, p)}），未读取个人日志。` :
+      `仅统计本机可读的 Claude Code 记录（${range(s, p)}）。`,
   ].join('\n');
-  const wechat = [`${s.year}，我和 AI 的关键词是「${word}」。`, intro, `${s.year + 1}，愿我们一直有问题可问。`].join('\n');
+  const wechat = [`${demo ? '【合成样例】' : ''}${s.year}，我和 AI 的关键词是「${word}」。`,
+    intro, `${s.year + 1}，愿我们一直有问题可问。`].join('\n');
   return { xhs, wechat };
 }
 
@@ -166,7 +168,7 @@ export function compose(s: Stats, p: Privacy, allowMini: boolean, terms: string[
   if (!ids.length || (p.keyword && !/^\p{Script=Han}{1,2}$/u.test(p.keyword))) throw new WrappedError('invalid_arguments');
   const mini = ids[0] === 'mini';
   const word = p.keyword || (mini ? '初见' : persona(s).keyword);
-  const copyText = copy(s, p, word, mini);
+  const copyText = copy(s, p, word, mini, demo);
   const labels = { P1: '年度封面', P2: '互动记录', P4: '对话观察', P8: '年度人格', mini: '轻记录' };
   const cards = ids.map((id, index) => {
     const contents = id === 'P2' ? ledger(s) : id === 'P4' ? temper(s, p) :
