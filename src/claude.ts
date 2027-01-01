@@ -2,49 +2,20 @@ import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import type { Category, Dataset, MessageRecord, Role, SourceManifest, ToolEventRecord, UsageRecord } from './model.js';
 import { signals } from './privacy.js';
+import { normalizeUsage } from './meter.js';
 import { timestamp } from './time.js';
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json =>
   typeof v === 'object' && v && !Array.isArray(v) ? v as Json : {};
 const str = (v: unknown) => typeof v === 'string' ? v.trim() : '';
-const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 export const digest = (...fields: unknown[]) =>
   createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 const id = (v: unknown) => str(v) ? digest(str(v)) : null;
 
-function usageParts(value: unknown) {
-  const u = obj(value);
-  const input = u.input_tokens, output = u.output_tokens;
-  const read = u.cache_read_input_tokens ?? 0;
-  const detail = obj(u.cache_creation);
-  const short = detail.ephemeral_5m_input_tokens ?? 0;
-  const long = detail.ephemeral_1h_input_tokens ?? 0;
-  if (!count(short) || !count(long)) return null;
-  const write = u.cache_creation_input_tokens ?? (short + long);
-  if (!count(input) || !count(output) || !count(read) || !count(write)) return null;
-  const total = input + output + read + write;
-  if (!count(total)) return null;
-  const tiers: Record<string, number> = {};
-  if (short + long > write) {
-    if (write) tiers.unknown_tier = write;
-  } else {
-    if (short) tiers.ephemeral_5m = short;
-    if (long) tiers.ephemeral_1h = long;
-    if (write > short + long) tiers.unknown_tier = write - short - long;
-  }
-  return {
-    uncached_input_tokens: input, cache_read_tokens: read,
-    cache_write_tokens: write, cache_write_breakdown_json: tiers,
-    output_tokens: output, total_throughput_tokens: total,
-    reasoning_tokens_included: count(u.reasoning_tokens) && u.reasoning_tokens <= output
-      ? u.reasoning_tokens : null,
-  };
-}
-
 // A streaming response can occur in multiple JSONL rows. Retain a single complete
 // observation, never sum snapshots or take individual maxima across rows.
-function combine(previous: UsageRecord, next: UsageRecord) {
+export function combineUsage(previous: UsageRecord, next: UsageRecord) {
   const rank = (r: UsageRecord) => r.cache_write_breakdown_json.unknown_tier ?? 0;
   const same = next.total_throughput_tokens === previous.total_throughput_tokens;
   const best = next.total_throughput_tokens > previous.total_throughput_tokens ||
@@ -149,6 +120,7 @@ export class ClaudeCollector {
     if (row.type !== 'user' && row.type !== 'assistant' && row.type !== 'system') return;
     const m = obj(row.message);
     const assistant = row.type === 'assistant';
+    const model = /^claude-[a-z0-9.-]{1,60}$/.test(str(m.model)) ? str(m.model) : undefined;
     const session = id(row.sessionId) ?? fileKey;
     const request = id(row.requestId) ?? id(row.request_id);
     const message = id(m.id) ?? id(row.uuid) ?? id(row.messageId) ?? digest(session, index, row);
@@ -200,6 +172,7 @@ export class ClaudeCollector {
       if (this.messages.get(uid)?.timestamp_utc) return;
       this.messages.set(uid, {
         ...fact, record_uid: uid, parent_message_id: id(row.parentUuid), message_id: message,
+        model_canonical: role === 'assistant_visible' ? model : undefined,
         actor_role: role, is_active_branch: row.isActiveBranch !== false,
         is_retry: row.isRetry === true || Boolean(row.retryOf), is_archived: false,
         visible_char_count: eligible ? Array.from(text.replace(/\s/gu, '')).length : 0,
@@ -220,7 +193,7 @@ export class ClaudeCollector {
     }
 
     if (!assistant || !m.usage || m.model === '<synthetic>') return;
-    const usage = usageParts(m.usage);
+    const usage = normalizeUsage('anthropic_messages', m.usage);
     if (!usage) {
       this.meta.skipped_lines++;
       return;
@@ -236,7 +209,7 @@ export class ClaudeCollector {
       if (fallback) {
         const moved = { ...fallback, usage_uid: uid, request_id: request };
         const existing = this.usage.get(uid);
-        this.usage.set(uid, existing ? combine(existing, moved) : moved);
+        this.usage.set(uid, existing ? combineUsage(existing, moved) : moved);
         this.usage.delete(alias);
       }
     }
@@ -244,13 +217,12 @@ export class ClaudeCollector {
     const current: UsageRecord = {
       ...fact, ...usage, usage_uid: uid, message_id: message, subagent_session_id: agent,
       timestamp_source: utc ? 'event_native' : 'missing', provider: 'anthropic',
-      api_protocol: 'anthropic_messages', model_canonical: /^claude-[a-z0-9.-]+$/.test(str(m.model))
-        ? str(m.model) : 'unknown',
+      api_protocol: 'anthropic_messages', model_canonical: model ?? 'unknown',
       metric_kind: 'incremental_delta', billing_semantics: 'additive',
       measurement_tier: 'exact_telemetry', estimation_method: null, dedup_status: 'unique',
     };
     const prev = this.usage.get(uid);
-    this.usage.set(uid, prev ? combine(prev, current) : current);
+    this.usage.set(uid, prev ? combineUsage(prev, current) : current);
   }
 
   finish(): Dataset {
@@ -259,7 +231,7 @@ export class ClaudeCollector {
     const tools = [...this.tools.values()];
     for (const tool of tools) tool.status = this.results.get(tool.tool_uid) ?? 'called';
     this.meta.coverage_intervals_json = [...this.observed.values()].sort(([a], [b]) => a.localeCompare(b));
-    this.meta.measurement_tier = usage.length ? 'exact_telemetry' : null;
+    this.meta.measurement_tier = usage.length ? 'exact_telemetry' : 'text_estimated';
     this.meta.unassigned_timestamp_records = [messages, usage, tools].reduce(
       (total, rows) => total + rows.filter(row => !row.timestamp_utc).length, 0);
     if (this.meta.skipped_lines || this.meta.unassigned_timestamp_records) {

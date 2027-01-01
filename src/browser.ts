@@ -9,6 +9,7 @@ export async function launch(name: BrowserName, headless: boolean) {
   for (const channel of channels) {
     try {
       return await chromium.launch({
+        env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'AI_WRAPPED_OPENAI_API_KEY')),
         channel: channel === 'chromium' ? undefined : channel,
         headless, timeout: 12000,
         // CPU rasterization keeps SVG texture and glyph antialiasing independent

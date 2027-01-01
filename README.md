@@ -1,85 +1,91 @@
 # AI Wrapped · 我的 AI 年终报告
 
-把本机 **Claude Code** 日志做成一组中文年报。先在独立窗口检查卡片和配文，确认后保存 3–4 张 `1080 × 1440` PNG 和两份配文。统计、预览和渲染均可断网运行，无需模型密钥，不会自动发布。
+把分散在本机工具和聊天导出包里的记录，做成一组中文年报。先在独立窗口核对卡片、分享配文和隐私选项，确认后保存 **3–8 张 1080 × 1440 PNG** 和两份配文。默认在本机离线统计、写作和渲染，无需模型密钥，程序不会自动发布。
 
-当前可用的是 **Phase 1 本地版**。支持年度封面、算力或文字账单、人机脾气、年度人格封底。其他平台、费用估算、AI 增强和完整 8 卡仍在规划中。
+![内置合成数据生成的八张年报卡片](docs/v2-sample.jpg)
 
-![四张年报卡片，全部由内置合成日志生成](docs/phase-1-sample.jpg)
+## 先看样例
 
-## 快速开始
-
-需要 Node.js 22.14 或更高版本，以及已安装的 Chrome、Edge 或 Playwright Chromium。首次安装依赖需要网络或可用的 npm 缓存。
+需要 Node.js 22.16 或更高版本，以及 Chrome、Edge 或 Playwright Chromium。首次安装依赖需要联网或可用的 npm 缓存。在项目目录运行以下命令。
 
 ```sh
 npm ci
 npm run build
 npm run doctor
-npm run demo -- --year 2026 --tz Asia/Shanghai
+npm run demo -- --year 2026 --tz Asia/Shanghai --preview
 ```
 
-`doctor` 和 `demo` 只用内置合成数据。前者验证浏览器能否离线出图，后者将样例保存到下载目录。希望先看预览时，在演示命令末尾加 `--preview`。如果没有可用浏览器，可以在联网时运行 `npx --no-install playwright-core install chromium`。
+`doctor` 和 `demo` 只用内置合成数据。去掉 `--preview` 可以直接保存样例。若没有可用浏览器，可在联网时运行 `npx --no-install playwright-core install chromium`。生成报告时不会下载浏览器或字体。
 
-## 生成自己的报告
+## 选择要统计的来源
 
-在独立终端的项目目录运行以下命令。预览页可以修改封面关键词，隐藏具体月日、深夜时刻、常聊话题和高频开场白。改动后需重新确认才会写入成品。
+**指定客户端**。用逗号选择一个或多个来源。省略 `--sources` 和 `--input` 时，会查找本机 Claude Code、Codex、Gemini CLI、Antigravity 和 Cursor 的默认目录。只想处理一个客户端时，请明确指定。
 
 ```sh
-node bin/ai-wrapped.mjs generate --caller cli --year 2026 --tz Asia/Shanghai
+node bin/ai-wrapped.mjs generate --caller cli --sources claude-code,codex \
+  --year 2026 --tz Asia/Shanghai
 ```
 
-- 默认查找本机 Claude Code 日志。传入 `--input` 可以只读指定的目录或 JSONL 文件。1–2 月默认回顾上一年，其余月份默认当年。
-- 至少 3 个活跃日、10 次有效提问才会生成 3 张基础卡。满 30 次增加脾气卡。极少量样本可加 `--allow-mini-card`，零提问不出图。
-- 默认保存到 `~/Downloads/ai-wrapped-YYYY/`，重名时自动另选目录。自定义 `--output` 需指定空目录或新目录，默认拒绝写入 Git 仓库。
-- 没有图形界面时，可在独立终端加 `--ui terminal` 核对文字并确认。无头渲染仍需要浏览器。
-- 宿主 Agent 在 macOS / Linux 上请通过 [Skill](skills/ai-wrapped/SKILL.md) 的 `./skills/ai-wrapped/run.sh generate` 或 `./bin/ai-wrapped-host.sh generate` 启动。两者都在 Node 加载模块前清理调试设置。其他平台请按[宿主启动说明](docs/phase-1.md#宿主启动)配置进程环境。
+**指定文件或目录**。可重复传入 `--input`，此时不扫描默认位置，不能同时使用 `--sources`。将下方路径替换为自己的导出包或日志路径。
 
-更多选项见 `node bin/ai-wrapped.mjs --help` 和 [Phase 1 使用与验收](docs/phase-1.md)。
+```sh
+node bin/ai-wrapped.mjs generate --caller cli \
+  --input "$HOME/Downloads/chatgpt.zip" --input "$HOME/.claude/projects" \
+  --year 2026 --hide-exact-dates --hide-late-night-time
+```
 
----
+| 来源 | 读取范围 |
+| --- | --- |
+| Claude Code | `--sources claude-code`。优先读取 `$CLAUDE_CONFIG_DIR/projects`，否则检查 XDG 配置和历史目录。预览显示清理周期设置或 30 天默认值 |
+| Codex | `--sources codex`。会话、归档、Zstandard 和 gzip 压缩日志，按会话去重并扣除可识别的分叉基线 |
+| Gemini CLI | `--sources gemini-cli`。JSONL、旧 JSON、补录、回退和嵌套子会话 |
+| Antigravity | `--sources antigravity`。读取 `brain` 下的会话日志。可用 `ANTIGRAVITY_APP_DATA_DIR` 指向包含 `brain` 的目录 |
+| Cursor（实验性） | `--sources cursor`。通过 SQLite 只读事务读取实时库中可识别的对话，包含已提交的 WAL 记录 |
+| ChatGPT、Claude 网页版 | `--input` 导入 ZIP、单个 JSON 或解压目录。按内容识别同名文件，自动合并编号分片。ChatGPT 只统计当前分支的对话 |
+| DeepSeek、Kimi、豆包 | 支持 DeepSeek 消息树、带角色和时间的通用 JSON、Markdown、TXT。可在预览中补充一个常用平台，自述单独标注 |
+| API 响应 | `--input` 指定原始响应 JSONL，只贡献遥测。不要与记录了同一物理调用的客户端日志重复导入 |
 
-## 核心特性（V2 规划）
+具体格式、归组和限制见[导出与 Antigravity](docs/imports.md)、[客户端与计量](docs/meter.md)。部分输入损坏时，预览会提示缺档。程序无法从首尾日期判断中间是否有遗漏。
 
-### 1. 隐私可控：双模式架构 + 两道显式授权门禁
-- **纯本地模式（`local-only`，默认）**：全链路支持完全离线运行（本地采集、脱敏、规则统计、行为指纹人格判定、数据锚定模板文案与本地无头浏览器渲染）；宿主 Agent 调用时，正常/失败/取消/本地界面不可用四条路径的 `stdout`、`stderr` 与宿主 PTY 控制终端均仅允许固定状态与不透明 `run_id`（零路径、零用户名、零预览标记、**禁止写 `/dev/tty`**），预览与确认仅通过独立本地界面完成（不可用时中止并引导改用独立 CLI）。
-- **AI 增强模式（`ai-enhanced`，用户主动开启）**：严格区分**门禁 A（确认前先生成单次 Nonce 并冻结最终请求体 `frozen_request.json` 与哈希；仅允许无历史、零工具独立推理请求，未编辑直发不重算 Nonce，编辑或换目标强制重签；本机 Ollama 需正面验证关闭云功能且本地权重执行才算零上云；拒绝即平滑回退纯本地）**与**门禁 B（最终分享前隐私确认）**；支持隐藏具体日期、深夜分钟、具体主题词与原始口头禅，并内置终稿隐私二次扫描与 Git 仓库写入拦截。
+## 这份报告里有什么
 
-### 2. 数据可信：三层解耦模型 + 精确跨源计量
-- **三层事实建模**：将对话消息（`MessageRecord`）、带时间戳与分档写入明细的模型用量（`UsageRecord`）与工具行为（`ToolEventRecord`）解耦，配合含可确认覆盖时段数组的 `SourceManifest`，严格区分真实人类输入、系统上下文、工具输出与子 Agent 活动；年度切片统一使用当地时区左闭右开区间 `[元旦零点, 次年元旦零点)`。
-- **官方口径精确对齐**：分别映射 OpenAI Responses / Chat Completions（包含式单次计数）、Anthropic（互斥加和式单次计数）与 Codex（无 `request_id` 的会话级归并 + 累计快照差分 + Fork 基线扣除）；**真实遥测、文本估算与用户自述严格分层展示，绝不混加**；使用支持多厂商分时写入档位的离线价格目录并计算分量级价格覆盖率，摒弃缺乏依据的“订阅血赚倍数”，以客观的**输入输出字数比**替代模糊的“生产力杠杆率”。
-- **多数据源接入**：
-  - 本地工具日志：Claude Code（支持 `$CLAUDE_CONFIG_DIR` / XDG / 历史路径）、OpenAI Codex CLI（含 `archived_sessions` 与 `.jsonl.zst` 压缩日志）、Antigravity、Cursor（`state.vscdb` 实时 WAL 只读事务 / Online Backup 一致性读取）、Gemini CLI（v0.39+ 元数据头识别与嵌套子会话）；
-  - 导出记录：ChatGPT（支持分片 `conversations-000.json` 与 ZIP）、Claude Web（通过内容签名与 ChatGPT 自动区分）、DeepSeek / Kimi / 豆包等。
+按目标时区逐条归年。默认使用系统时区，1–2 月回顾上一年，其余月份回顾当年。仅活跃分支上有有效时间的真人提问决定活动天数，工具返回、系统上下文、子代理内部对话和明确标记的重复提问均排除。
 
-### 3. 动态降级与诚实表达（达标 3–8 张卡片）
-- **宁缺毋滥，绝不造假**：逐卡独立门槛为唯一裁决依据——零有效消息不生成卡片，极微量样本（`<3` 活跃天或 `<10` 条人类消息）不强行凑 3 卡；达标后根据实际覆盖时长与样本量**动态生成 3–8 张**（完整版包含封面、规模账单、深夜陪伴、人机脾气、搭档版图、时间演变、AI 年度回信、32 选 1 复合人格封底）。
-- **区分「没有记录」与「没有使用」**：透明标注实际统计时间区间；数据不足时不虚构季度演变、项目里程碑或“全网幸存者排名”；跨平台比较采用可确认覆盖时段交集对齐，无交集或存在已知缺档时自动禁用混合占比饼图。
-- **兼顾极客与普通用户**：无 Token / 无编程记录时自动切换为人类可读的“文字互动账单”与生活化指标表达；以 **P4 人机脾气卡** 与 **P8 人格封底卡** 作为核心传播钩子。
+至少 **3 个活跃日且 10 次提问**才有完整报告。样本少于该门槛时，`--allow-mini-card` 可单独生成一张轻记录卡。零提问时不出图。
 
-### 4. 平台友好导出档位
-- `xhs`（默认·小红书版）：无二维码与站外导流字样，仅留极简杂志刊号，有助于降低触发平台审核风控的概率（实际分发效果取决于平台实时规则，不作绝对承诺）；
-- `wechat`（朋友圈版）：P1–P7 保持纯净，仅 P8 封底卡右下角嵌入融入配色的极简迷你二维码，指向极简中文落地页；
-- `clean`（纯净版）：零项目署名与二维码。
+| 卡片 | 解锁条件 |
+| --- | --- |
+| P1 年度封面、P2 互动账单、P8 人格封底 | 达到基础门槛。无用量时按可见字数统计。人格取自四种气质与八种提问习惯的组合，仅供趣味回顾 |
+| P3 日常或深夜陪伴 | ≥7 个活跃日且 ≥20 次提问 |
+| P4 人机脾气 | ≥30 次提问。仅展示白名单中出现至少三次的开场白 |
+| P5 搭档版图 | ≥2 个模型或平台、≥20 次工具事件、≥50 次可分类提问，满足任意一项 |
+| P6 时间演变 | 有效提问跨度 ≥60 天，并有记录落在至少两个季度或三个月份 |
+| P7 年度回信 | ≥14 个活跃日且 ≥50 次提问。离线也能生成。可用 `--tone literary`、`playful`、`factual` 选择文艺、调侃、纪实文风 |
 
----
+账单只合计真实遥测。参考美元费用使用[离线公开价目表](assets/pricing_catalog.json)，按可定价 Token 数计算覆盖率，低于 50% 时隐藏金额。文本字数、自述均不折算成 API 用量。跨来源的模型比较默认分开显示，只有确认了可比的共同区间才会合并。[统计说明](docs/v2.md)包含覆盖清单和本地补充词表示例。
 
-## 详细设计方案（V2.2）
+## 分享前确认
 
-完整竞品调研、双模式隐私架构、三层数据模型、跨厂商 Token/费用公式、动态降级规则、8 页卡片脚本、分层验收测试矩阵与审稿意见逐条回应请见：
+- 预览里可以改封面词、改回信结尾、选择隐藏项。编辑后先看新预览，再确认保存。关闭确认窗口即取消。使用 `--keyword 推敲` 可指定封面词，传入 `--hide-exact-dates`、`--hide-late-night-time`、`--hide-topics`、`--hide-catchphrases` 会锁定相应隐藏项。
+- `--redact-terms "名称,代号"` 可重复传入。成品文字命中敏感格式或屏蔽词时阻止导出。终端参数可能进入命令历史，请自行检查画面中的日期、身份线索和自定义文字。
+- 默认 `--platform xhs` 只留刊号。`--platform clean` 移除项目署名。`--platform wechat --landing-url https://wrapped.example/zh/` 需替换为实际部署的 HTTPS 地址，仅在 P8 嵌入二维码。[中文落地页与发布准备](docs/release.md)说明了部署和扫码验收方式。
+- 默认保存到 `~/Downloads/ai-wrapped-YYYY/`，重名另选目录。`--output` 需要空目录或新目录，默认拒绝写入 Git 仓库。独立 CLI 的 `--ui terminal` 可在交互终端查看文字预览，仍需本地浏览器渲染。
+- **可选 AI 增强**需显式添加 `--ai-enhanced` 并满足 P7 门槛。单独窗口展示接收方、模型、统计素材和完整请求，批准后才发送。更改素材或目标必须重新确认。拒绝、校验失败或模型不可用时使用本地模板。云端请求可能产生费用，取消最终保存不会撤回请求。详见 [OpenAI 和 Ollama 配置](docs/enhance.md)。
 
-👉 [AI年终报告Skill产品与技术方案.md](docs/AI年终报告Skill产品与技术方案.md)
+## 作为 Skill 运行
 
----
+macOS / Linux 使用 `./skills/ai-wrapped/run.sh generate` 或 `./bin/ai-wrapped-host.sh generate`。宿主只收到不透明运行 ID、固定状态和可选错误码。确认和保存位置只在独立窗口展示。宿主禁止自动确认、终端预览或允许写入仓库。其他系统见 [Skill 说明](skills/ai-wrapped/SKILL.md)及[宿主启动细节](docs/phase-1.md#宿主启动)。
 
-## 研发路线（V2.2 Roadmap）
+查看所有参数可运行 `node bin/ai-wrapped.mjs --help`。清理异常退出的私有运行目录可运行 `node bin/ai-wrapped.mjs clean`。
 
-- [x] **Design V2.2**：完成竞品与官方文档调研、首轮独立审核与 PR #1 两轮复审修订、V2.2 产品与技术方案定型
-- [x] **Phase 1（本地 MVP）** 已实现 Claude Code 单源统计、宿主隔离、独立预览、P1 / P2 / P4 / P8 与配文导出。已用合成样本完成本地验收，真实用户体验待验证。
-- [ ] **Phase 2（多源与可信计量）**：接入 ChatGPT 导出（含分片与内容识别）、Claude Web、Codex（含归档、`.zst` 与无 `request_id` 会话级差分）、Antigravity；落地分级去重、分档离线价格目录、交集对齐保护与 3–6 卡动态降级
-- [ ] **Phase 3（AI 增强与完整 8 卡）**：上线 `ai-enhanced` 模式与独立本地 UI 门禁 A（冻结请求直发 + 无历史/零工具独立推理 + Ollama 本地校验）、完整 8 张卡片（含 P6 演变与 P7 离线/增强年度回信）、32 种复合人格与反套话校验
-- [ ] **Phase 4（长尾生态与传播闭环）**：接入 Cursor（实时 WAL 一致性读取）/ Gemini CLI（同 ID 补录重放 + 嵌套子会话）/ 国内平台补充、三档导出与中文落地页、开源发布
+## 开发与验收
 
----
+```sh
+npm test
+npm run test:ccusage
+npm run test:pty
+```
 
-## License
+测试使用合成数据。PTY 测试需要 macOS 或 Linux 和 Python 3。另有可选的大文件测试，详见[验收记录](docs/v2.md)。[V2.2 方案](docs/AI年终报告Skill产品与技术方案.md)保留了完整设计与分阶段验收矩阵。真实用户体验、实际云端及本机模型、移动端分享和公开站点性能需要分别验证。
 
 [MIT](LICENSE) © 2026 fws94 and contributors

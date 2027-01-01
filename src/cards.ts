@@ -1,3 +1,5 @@
+import { partners, postcard, qr, rhythm, timeline } from './chapters.js';
+import type { Edition } from './letter.js';
 import { html, plain } from './html.js';
 import { WrappedError, type Privacy } from './model.js';
 import { lint } from './privacy.js';
@@ -55,7 +57,7 @@ function waves() {
   </svg>`;
 }
 
-function ledger(s: Stats) {
+function ledger(s: Stats, p: Privacy) {
   const exact = s.total > 0;
   const combined = s.written + s.received;
   const large = exact ? s.total : combined;
@@ -69,15 +71,21 @@ function ledger(s: Stats) {
     ['我的提问', short(s.prompts) + ' 次'], ['有对话的日子', fmt(s.days) + ' 天'],
     ['单次对话最多提问', short(s.longest) + ' 次'], ['提问与回复字数比', ratio],
   ];
+  const amount = s.cost == null ? '' : s.cost < 0.01 ? '低于 $0.01' : '约 $' + s.cost.toFixed(2);
+  const quote = amount ? `公开 API 参考价${amount} · ${s.priceDate.slice(0, 7)} 价目表 · 定价覆盖 ${percent(s.coverage)}` : '';
   return html`<h2>${exact ? '算力账单' : '文字账单'}</h2>
     <div class="amount" style="font-size:${Math.min(101, 714 / hero.length)}px">${hero}</div>
     <div class="amount-unit">${exact ? 'Token · 日志记录的总吞吐量' : '字 · 双方写下的可见文字'}</div>
     ${waves()}
+    ${p.supplement ? html`<span class="supplement">常用 · ${p.supplement}（个人自述，未计入统计）</span>` : ''}
     <div class="ledger-grid">${values.map(([label, value]) =>
       html`<div><small>${label}</small><b style="font-size:${Math.min(32, 301 / value.length)}px">${value}</b></div>`)}
     </div>
-    <div class="explain">${exact ? `输入含缓存 ${short(s.input + s.read + s.write)} · 输出 ${short(s.output)}` :
-      `你写了 ${short(s.written)} 字 · ${s.received ? 'AI 回复 ' + short(s.received) + ' 字' : '未读到可见回复'}`}</div>`;
+    <div class="explain">${exact ? s.unattributed ?
+      `未拆分 ${short(s.unattributed)} Token · 仅统计有遥测的用量` :
+      `输入含缓存 ${short(s.input + s.read + s.write)} · 输出 ${short(s.output)}` :
+      `你写了 ${short(s.written)} 字 · ${s.received ? 'AI 回复 ' + short(s.received) + ' 字' : '未读到可见回复'}`}</div>
+    ${quote ? html`<div class="quote">${quote}</div>` : ''}`;
 }
 
 function temper(s: Stats, p: Privacy) {
@@ -123,16 +131,16 @@ function radar(axes: [string, number][]) {
   </svg>`;
 }
 
-function back(s: Stats) {
+function back(s: Stats, edition: Edition, terms: string[]) {
   const who = persona(s);
   return html`<div class="identity">${who.trait}<b>${who.type}</b></div>
     <div class="verdict">${who.verdict}</div>
     <div class="map">${sparkle(28)}${radar(who.axes)}${sparkle(48)}</div>
     <div class="fortune"><strong>${s.year + 1} <span>上上签</span></strong>
-      <div>${who.wish}</div></div>`;
+      <div>${who.wish}</div>${edition.platform === 'wechat' ? qr(edition.landing, terms) : ''}</div>`;
 }
 
-function copy(s: Stats, p: Privacy, word: string, mini: boolean, demo: boolean) {
+function copy(s: Stats, p: Privacy, word: string, mini: boolean, demo: boolean, edition: Edition) {
   const intro = `${s.days} 天，${fmt(s.prompts)} 次提问。`;
   const peak = p.hideExactDates ? '最忙的那天' : `${Number(s.peakDay.slice(5, 7))} 月 ${Number(s.peakDay.slice(8))} 日`;
   const night = !s.night ? '' : p.hideLateNightTime ? `整段记录里，深夜提问共 ${s.night} 次。` :
@@ -146,10 +154,10 @@ function copy(s: Stats, p: Privacy, word: string, mini: boolean, demo: boolean) 
     `02  我和 AI 的 ${s.days} 天`, `03  写给自己的年度关键词，叫「${word}」`,
     '', `翻过这份记录，我给 ${s.year} 选了一个词，叫「${word}」。`,
     `${peak}，我向 AI 提了 ${s.peakCount} 个问题。`, ...[night].filter(Boolean), line,
-    ...[topic, phrase].filter(Boolean), '', '你最常用哪句话和 AI 打招呼？', '',
+    ...[topic, phrase, edition.enhancement?.caption].filter(Boolean), '', '你最常用哪句话和 AI 打招呼？', '',
     `#AI年终报告 #${s.year}年度总结 #AI工具`,
     demo ? `Claude Code 合成样例（${range(s, p)}），未读取个人日志。` :
-      `仅统计本机可读的 Claude Code 记录（${range(s, p)}）。`,
+      `仅统计本机可读的 ${s.sourceNames.join("、")} 记录（${range(s, p)}）。`,
   ].join('\n');
   const wechat = [`${demo ? '【合成样例】' : ''}${s.year}，我和 AI 的关键词是「${word}」。`,
     intro, `${s.year + 1}，愿我们一直有问题可问。`].join('\n');
@@ -163,21 +171,30 @@ export interface Report {
   word: string;
 }
 
-export function compose(s: Stats, p: Privacy, allowMini: boolean, terms: string[], demo = false): Report {
+export function compose(s: Stats, p: Privacy, allowMini: boolean, terms: string[], demo = false, edition: Edition = {}): Report {
   const ids = pages(s, allowMini);
-  if (!ids.length || (p.keyword && !/^\p{Script=Han}{1,2}$/u.test(p.keyword))) throw new WrappedError('invalid_arguments');
+  if ((p.supplement && !['DeepSeek', 'Kimi', '豆包'].includes(p.supplement)) || !ids.length || (p.keyword && !/^\p{Script=Han}{1,2}$/u.test(p.keyword))) throw new WrappedError('invalid_arguments');
   const mini = ids[0] === 'mini';
   const word = p.keyword || (mini ? '初见' : persona(s).keyword);
-  const copyText = copy(s, p, word, mini, demo);
-  const labels = { P1: '年度封面', P2: '互动记录', P4: '对话观察', P8: '年度人格', mini: '轻记录' };
+  const copyText = copy(s, p, word, mini, demo, edition);
+  const labels = { P1: '年度封面', P2: '互动记录', P3: s.night ? '深夜陪伴' : '日常陪伴', P4: '对话观察',
+    P5: '搭档版图', P6: '时间演变', P7: '年度回信', P8: '年度人格', mini: '轻记录' };
+  const source = s.sourceNames.join(' / ');
+  const shortSource = source.length > 27 ? `${s.sourceNames.length} 个来源` : source;
+  const build = {
+    P1: () => cover(s, word, false), mini: () => cover(s, word, true), P2: () => ledger(s, p),
+    P3: () => rhythm(s, p), P4: () => temper(s, p), P5: () => partners(s, p),
+    P6: () => timeline(s, p, edition), P7: () => postcard(s, p, edition),
+    P8: () => back(s, edition, terms),
+  };
   const cards = ids.map((id, index) => {
-    const contents = id === 'P2' ? ledger(s) : id === 'P4' ? temper(s, p) :
-      id === 'P8' ? back(s) : cover(s, word, mini);
+    const title = id === 'P8' ? `YOUR ${s.year} AI PERSONA` : edition.platform === 'clean' ||
+      edition.platform === 'wechat' ? `年度记录 · ${s.year}` : `AI WRAPPED · ${s.year}`;
     const markup = html`<article class="card ${id}" aria-label="${labels[id]}">
-      <header><span>${id === 'P8' ? `YOUR ${s.year} AI PERSONA` : `AI WRAPPED · ${s.year}`}</span>
+      <header><span>${title}</span>
         <span>${labels[id]} <i></i> 0${index + 1} / 0${ids.length}</span></header>
-      ${contents}
-      <footer><span>${demo ? '合成样例' : '本机可读'} · Claude Code</span>
+      ${build[id]()}
+      <footer><span>${demo ? '合成样例' : '本机可读'} · ${shortSource}</span>
         <span>${range(s, p)}</span></footer></article>`.value;
     lint(plain(markup), terms, labels[id]);
     return { id, markup };

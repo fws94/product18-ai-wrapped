@@ -1,11 +1,14 @@
+import { applyCoverage, withDictionary } from './settings.js';
 import { parseArgs } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { launch, render } from './browser.js';
 import { compose, type Report } from './cards.js';
+import { enhance } from './enhance.js';
+import { material, safeEnhancement, type Edition } from './letter.js';
 import { demo } from './demo.js';
 import { WrappedError, type Privacy, type BrowserName, type ErrorCode } from './model.js';
 import { confirmInTerminal, review, type Proof } from './preview.js';
-import { scan } from './sources.js';
+import { scan, localSources } from './sources.js';
 import { pages, summarize } from './stats.js';
 import { clean, destination, publish, withRun } from './storage.js';
 import { clock, defaultYear } from './time.js';
@@ -13,13 +16,21 @@ import { clock, defaultYear } from './time.js';
 const help = `AI Wrapped · 本地年终报告
   ai-wrapped doctor                         检查离线浏览器和渲染环境
   ai-wrapped demo [--preview]               只用内置合成数据，直接保存或先预览
-  ai-wrapped generate --caller cli          读取本机 Claude Code 日志并确认导出
+  ai-wrapped generate --caller cli          读取本机支持的工具日志并确认导出
   ./bin/ai-wrapped-host.sh generate         宿主入口，启动 Node 前清理调试设置
   ai-wrapped clean                          只清理异常退出遗留的私有运行目录
 
   --year YYYY                               1–2 月默认上一年，其余月份默认当年
   --tz Asia/Shanghai                        默认系统时区
-  --input PATH                              只读指定的 projects 目录或 JSONL，可重复
+  --input PATH                              只读指定的日志、导出文件或目录，可重复
+  --sources LIST                            仅扫描指定客户端，按逗号分隔，与 --input 互斥
+                                            claude-code,codex,gemini-cli,antigravity,cursor
+  --coverage PATH                           可选的来源覆盖清单，不从首尾日期推定完整性
+  --dictionary PATH                         本地礼貌、纠错补充词表（JSON）
+  --platform xhs|wechat|clean               默认 xhs，wechat 需 --landing-url HTTPS地址
+  --tone literary|playful|factual            回信文风，默认克制文艺
+  --ai-enhanced                             达到回信门槛后，在独立窗口逐字确认才请求润色
+  --provider openai|ollama --model NAME     仅限增强模式，默认 openai / gpt-4o-mini
   --output PATH                             新目录或空目录，默认 ~/Downloads/ai-wrapped-YYYY
   --caller cli                              独立命令行
   --browser auto|chromium|chrome|msedge     优先已安装的 Playwright Chromium
@@ -33,7 +44,7 @@ const help = `AI Wrapped · 本地年终报告
 
 const errors: Record<ErrorCode, string> = {
   invalid_arguments: '参数无效。请用 --help 查看用法。',
-  parse_failed: '日志无法解析。请检查 JSONL 文件是否完整。',
+  parse_failed: '未能读取有效记录。请检查导出结构、日志格式或 Cursor 数据库的一致读取权限。',
   input_unavailable: '无法读取输入，请检查日志目录与权限。',
   local_ui_unavailable: '独立预览不可用。请在本机独立终端使用 --caller cli --ui terminal。',
   browser_unavailable: '未找到可用的浏览器。请安装 Chromium 或使用 --browser chrome / msedge。',
@@ -52,6 +63,8 @@ interface Result { status: Status; error_code?: ErrorCode }
 function parse(args: string[], caller: Caller) {
   const string = { type: 'string' } as const, flag = { type: 'boolean' } as const;
   const { values: v, positionals } = parseArgs({ args, allowPositionals: true, strict: true, options: {
+    dictionary: string, coverage: string, sources: string, platform: string, 'landing-url': string, tone: string,
+    'ai-enhanced': flag, provider: string, model: string,
     caller: string, mode: string, input: { type: 'string', multiple: true }, year: string,
     tz: string, output: string, browser: string, ui: string, keyword: string,
     'hide-exact-dates': flag, 'hide-late-night-time': flag, 'hide-catchphrases': flag,
@@ -67,7 +80,19 @@ function parse(args: string[], caller: Caller) {
   const browser = v.browser ?? 'auto';
   const ui = v.ui ?? 'window';
   const inputs = v.input ?? [];
-  if (positionals.length > 1 || !['help', 'generate', 'clean', 'demo', 'doctor'].includes(command) ||
+  const platform = v.platform ?? 'xhs', tone = v.tone ?? 'literary';
+  const provider = v.provider ?? 'openai';
+  const model = v.model ?? (provider === 'openai' ? 'gpt-4o-mini' : 'qwen3:8b');
+  const sources = v.sources?.split(',').map(s => s.trim());
+  if (([v.dictionary, v.coverage].some(p => p !== undefined && (!p.trim() || command !== 'generate'))) ||
+      (v.sources !== undefined && (inputs.length || command !== 'generate' ||
+      sources?.some(s => !localSources.some(name => name === s)))) ||
+      (v['ai-enhanced'] && (command !== 'generate' || ui !== 'window' || v.mode === 'local-only')) ||
+      (!v['ai-enhanced'] && (v.provider !== undefined || v.model !== undefined)) ||
+      !['openai', 'ollama'].includes(provider) || !/^[a-z0-9][a-z0-9_.:-]{0,128}$/i.test(model) ||
+      !['literary','playful','factual'].includes(tone) || !['xhs','wechat','clean'].includes(platform) ||
+      (platform === 'wechat') !== (v['landing-url'] !== undefined) ||
+      positionals.length > 1 || !['help', 'generate', 'clean', 'demo', 'doctor'].includes(command) ||
       (v.caller ?? 'cli') !== caller || (v.mode ?? 'local-only') !== 'local-only' ||
       !['auto', 'chromium', 'chrome', 'msedge'].includes(browser) ||
       !['window', 'terminal'].includes(ui) ||
@@ -83,7 +108,10 @@ function parse(args: string[], caller: Caller) {
     hideTopics: Boolean(v['hide-topics']), hideCatchphrases: Boolean(v['hide-catchphrases']),
     keyword: v.keyword ?? '',
   };
-  return { command, zone, year, browser: browser as BrowserName, ui, inputs, privacy,
+  const edition: Edition = { platform: platform as Edition['platform'], tone: tone as Edition['tone'], landing: v['landing-url'] };
+  return { edition, dictionary: v.dictionary, coverage: v.coverage, selected: localSources.filter(s => !sources || sources.includes(s)),
+    ai: v['ai-enhanced'] ? { provider: provider as 'openai' | 'ollama', model } : undefined,
+    command, zone, year, browser: browser as BrowserName, ui, inputs, privacy,
     allow: Boolean(v['allow-in-repo']), mini: Boolean(v['allow-mini-card']), output: v.output,
     terms: [...new Set((v['redact-terms'] ?? []).flatMap(group => group.split(',')).map(t => t.trim()).filter(Boolean))],
     preview: v.preview };
@@ -92,9 +120,11 @@ function parse(args: string[], caller: Caller) {
 type Options = ReturnType<typeof parse>;
 type Log = (message: string) => void;
 
-async function generate(o: Options, log: Log): Promise<Status> {
+async function generate(o: Options, log: Log, runDir: string): Promise<Status> {
   const synthetic = o.command === 'demo';
-  const data = synthetic ? demo(o.year) : await scan(o.inputs);
+  const configs = [o.dictionary, o.coverage].filter(path => path !== undefined);
+  const data = synthetic ? demo(o.year) : await withDictionary(o.dictionary, () => scan(o.inputs, o.selected, configs));
+  if (o.coverage) await applyCoverage(data, o.coverage);
   const s = summarize(data, o.year, o.zone);
   if (!s.prompts) {
     log(`${o.year} 年没有可归年的有效提问，未生成卡片。请检查年份、时区、日志保留期或 --input。`);
@@ -105,8 +135,14 @@ async function generate(o: Options, log: Log): Promise<Status> {
     return 'low_sample';
   }
   const output = await destination(o.output, o.year, o.allow);
-  const proof: Proof = { stats: s, output, privacy: o.privacy, terms: o.terms, mini: o.mini, allowInRepo: o.allow, synthetic };
-  const draft = compose(s, proof.privacy, proof.mini, proof.terms, synthetic);
+  const edition = o.edition;
+  const proof: Proof = { stats: s, edition, requestedAI: Boolean(o.ai), output, privacy: o.privacy, terms: o.terms, mini: o.mini, allowInRepo: o.allow, synthetic };
+  // Preflight the local fallback and destination before even opening Gate A.
+  const draft = compose(s, proof.privacy, proof.mini, proof.terms, synthetic, edition);
+  if (o.ai && draft.cards.some(card => card.id === 'P7')) {
+    const response = await enhance(material(s, o.privacy, edition), runDir, o.browser, { ...o.ai, terms: o.terms });
+    edition.enhancement = safeEnhancement(response, s, o.privacy, o.terms);
+  }
   const save = async (report: Report) => {
     const browser = await launch(o.browser, true);
     try {
@@ -154,7 +190,7 @@ export async function run(args: string[], caller: Caller, id = randomBytes(16).t
       log(`已移除 ${await clean()} 个闲置运行目录。`);
       return { status: 'ok' };
     }
-    return await withRun(id, async (): Promise<Result> => {
+    return await withRun(id, async (runDir): Promise<Result> => {
       if (o.command === 'doctor') {
         const browser = await launch(o.browser, true);
         try {
@@ -167,7 +203,7 @@ export async function run(args: string[], caller: Caller, id = randomBytes(16).t
           await browser.close().catch(() => {});
         }
       }
-      return { status: await generate(o, log) };
+      return { status: await generate(o, log, runDir) };
     });
   } catch (err) {
     const code = err instanceof WrappedError ? err.code : 'io_error';

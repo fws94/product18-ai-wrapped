@@ -63,7 +63,7 @@ async function runs() {
   }
 }
 
-export async function withRun<T>(id: string, execute: () => Promise<T>): Promise<T> {
+export async function withRun<T>(id: string, execute: (runDir: string) => Promise<T>): Promise<T> {
   if (!/^[a-f0-9]{32}$/.test(id)) throw new WrappedError('unsafe_state');
   const run = join(await runs(), id);
   await mkdir(run, { mode: 0o700 });
@@ -72,7 +72,7 @@ export async function withRun<T>(id: string, execute: () => Promise<T>): Promise
     await writeFile(join(run, '.owner'), String(process.pid), { mode: 0o600, flag: 'wx' });
     // Confine Playwright scratch profiles and pipes to the per-run directory.
     process.env.TMPDIR = process.env.TMP = process.env.TEMP = run;
-    return await execute();
+    return await execute(run);
   } finally {
     for (const [name, value] of Object.entries(prev)) {
       if (value === undefined) delete process.env[name];

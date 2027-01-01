@@ -114,3 +114,63 @@ body { font-family: var(--sans); color: var(--ink); text-rendering: geometricPre
 .fortune strong { font-size: 25px; line-height: 1; letter-spacing: -.03em; padding-right: 15px; border-right: 1px dashed; text-align: center }
 .fortune strong span { display: block; margin-top: 4px; letter-spacing: .22em; font: 750 14px var(--song) }
 .fortune > div { font: 700 17px var(--song); flex: 1; text-align: center }
+
+/* Ledger footnotes are separated from the observations above. */
+.explain { top: 603px; font-size: 13px }
+.quote { position: absolute; top: 628px; font-size: 13px; font-weight: 550; color: #e5fff0 }
+.P2 .supplement { position: absolute; top: 382px; background: #043958; color: #d4fff7; padding: 5px 10px; border-radius: 20px; font-size: 12px }
+.P3 {
+  color: #f5ebdf; background: radial-gradient(ellipse 83% 46% at 76% 111%, #ffcb70 0%, #ad6153 42%, transparent 100%),
+    linear-gradient(155deg,#17153a,#312b69 65%,#4d3c75);
+}
+.P3 h2 { font-size: 36px }
+.moon { position:absolute; right: 15px; top: 86px; width: 170px; height: 130px; filter: drop-shadow(0 0 20px #ffbc6b55) }
+.streak { margin-top: 7px; font: 600 23px var(--song) }
+.streak b { font: 600 72px/1 var(--sans); letter-spacing: -.05em; color: #ffe1a4 }
+.streak span { margin-left: 8px; font: 500 16px var(--sans) }
+.axis, .ticks24 { display: flex; justify-content: space-between; font-size: 13px; color: #ded8f9 }
+.axis { border-top: 1px solid #e3def678; margin: 26px 0 12px; padding-top: 12px }
+.month-bars { height: 99px; display: flex; gap: 6px; align-items: end; font-size: 11px; text-align: center }
+.month-bars > div { flex: 1; min-width: 0; display:flex; flex-direction:column; gap: 4px }
+.month-bars i { background: linear-gradient(#ffd489,#ffa67c99); border-radius: 4px 4px 0 0 }
+.annual { color: #ffe4a4; display: block; width: 100%; height: 99px }
+.pulse { display: block; width: 100%; color: #ffe9a8 }
+.ticks24 { font-size: 11px }
+.postmark { font: 650 19px var(--song); margin-top: 23px; color: #fff3d3 }
+.P5 { background: #91e1c2; color: #102e28 }
+.compass { font: 620 20px var(--song); margin-top: 15px; display: flex; align-items: baseline; gap: 8px }
+.compass strong { font: 700 79px/1 var(--sans); letter-spacing: -.04em }
+.compass span { font: 620 18px var(--sans); margin-left:auto }
+.map-title { margin-top: 18px; font-size: 15px; line-height: 40px; color:#ddfff5; background: #103f36; padding: 0 14px }
+.atlas { display: grid; align-content: stretch; height: 244px; border-bottom: 1px solid }
+.source-line, .bar-line { align-items: center; display: flex; justify-content: space-between; gap: 12px }
+.source-line + .source-line, .bar-line + .bar-line { border-top: 1px solid #13352e50 }
+.source-line span { font-size: 13px }
+.source-line b, .source-line strong { font-size: 15px }
+.bar-line b, .bar-line strong { min-width: 82px; font-size: 17px }
+.bar-line strong { text-align: right }
+.bar-line > div { flex: 1; height: 15px; background: #61c7a2; border-radius: 10px }
+.bar-line i { display: block; background:#103f36; height: 100%; border-radius: inherit }
+.map-note { margin-top: 20px; font: 700 19px var(--song) }
+.P6 { background: #ffc860; color: #482813 }
+.trend-intro { font: 600 19px var(--song); margin-top: 12px }
+.trend { font: 600 12px var(--sans); display: block; width:100%; margin: 26px 0 18px; color:#733517 }
+.trend text { fill: currentColor }
+.timeline { height: 245px; display: grid; gap: 7px }
+.timeline div { display: flex; align-items: center; padding: 0 18px; gap: 17px; background: #fff0ca; border-radius: 8px }
+.timeline b { min-width: 58px; font-size: 18px }
+.timeline i { border-radius: 50%; background: #d2471a; width: 9px; height: 9px }
+.timeline span { font: 700 18px var(--song) }
+.timeline strong { margin-left: auto; font-size: 18px }
+.trend-note { margin-top: 21px; font-size: 16px; font-weight:550 }
+.P7 { background: #fcf1d9; color: #4a291e }
+.P7 h2 { margin: 47px 0 49px; font-size: 36px }
+.seal { position:absolute; top: 90px; right: 43px; width: 95px; height: 95px; transform: rotate(12deg);
+  color: #ad3628; border-radius: 50%; border: 4px double; display:grid; place-items:center; text-align:center;
+  font: 750 16px/1.4 var(--sans); letter-spacing: .05em }
+.letter { font: 570 20px/41px var(--song); letter-spacing:.025em; overflow-wrap: anywhere;
+  background: repeating-linear-gradient(transparent 0 40px,#aa886c69 40px 41px); text-align: justify }
+.signature { position: absolute; right: 36px; top: 604px; font: 700 16px var(--song); color: #983420 }
+.fortune:has(.qr) { padding: 6px 9px 6px 14px }
+.fortune:has(.qr) div { padding-inline: 12px; text-wrap: balance; font-size: 15px }
+.qr { width: 70px; height: 70px; background: #fff; color:#221758 }

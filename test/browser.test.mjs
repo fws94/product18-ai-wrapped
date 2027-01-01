@@ -55,12 +55,12 @@ test('T12b actual year-specific browser output for 2026 and 2027, text-only and 
   for (const year of [2026, 2027]) {
     const s = summarize(demo(year), year, zone);
     const report = compose(s, defaults, false, []);
-    assert.equal(report.cards.length, 4);
+    assert.deepEqual(report.cards.map(c => c.id), ['P1','P2','P3','P4','P5','P6','P7','P8']);
     assert.match(report.cards[0].markup, new RegExp(year + '，我和 AI'));
     assert.match(report.cards.at(-1).markup, new RegExp(String(year + 1)));
     assert.ok(report.xhs.includes('#' + year + '年度总结'));
     const images = await render(browser, report, []);
-    assert.equal(images.length, 4);
+    assert.equal(images.length, 8);
     for (const image of images) {
       validateSize(image);
       assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [1080, 1440]);
@@ -225,4 +225,54 @@ test('final scan is repeated on actual card text before the browser emits a PNG'
   const r = compose(sample(6, 2), defaults, true, []);
   r.cards[0].markup = r.cards[0].markup.replace('初见', 'sk-test-example');
   await assert.rejects(render(browser, r, []), { code: 'privacy_blocked' });
+});
+
+test('annual heat map and WeChat export, scan the actual back cover QR and check letter layout', async t => {
+  const { default: jsQR } = await import('jsqr');
+  const { PNG } = await import('pngjs');
+  const { context } = await offline(browser, false);
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const s = sample(720, 300, 2026, '请帮我调试代码');
+  const landing = 'https://wrapped.example/zh/';
+  const r = compose(s, { ...defaults, supplement:'DeepSeek', closing:'明年再聚。' }, false, [],
+    false, { platform:'wechat', landing, tone:'factual' });
+  await load(page, r.cards.map(c=>c.markup).join(''));
+  assert.equal(await page.locator('svg.annual rect').count(),365);
+  assert.equal(await page.locator('.card:not(.P8) .qr').count(),0);
+  assert.ok(await page.evaluate(() => document.querySelector('.letter').getBoundingClientRect().bottom <
+    document.querySelector('.signature').getBoundingClientRect().top));
+  const result = await render(browser,r,[]);
+  const {width,height,data} = PNG.sync.read(result.at(-1));
+  assert.equal(jsQR(new Uint8ClampedArray(data),width,height)?.data, landing);
+});
+
+test('local proof reviews a personal signoff, self-report and hidden dates together', async () => {
+  const stats = summarize(demo(2026),2026,zone);
+  const proof = { stats, privacy: defaults, terms: [], mini:false, allowInRepo:false, output:'/synthetic/report' };
+  let saved;
+  const interaction = review(browser, proof, async r=>{ saved = r; });
+  const end = Date.now()+5000;
+  while (!browser.contexts()[0]?.pages().length && Date.now()<end) await new Promise(r=>setTimeout(r,10));
+  const page = browser.contexts()[0].pages()[0];
+  page.setDefaultTimeout(10000);
+  try {
+    await page.waitForSelector('body[data-ready=true]');
+    await page.fill('#closing', '来年，再留一页。');
+    await page.selectOption('#supplement', {label:'Kimi'});
+    await page.check('#hideExactDates');
+    await page.click('#confirm');
+    await page.waitForSelector('body[data-ready=true] .letter:has-text("来年，再留一页")');
+    assert.ok(await page.locator('.supplement').innerText().then(s=>s.includes('Kimi')));
+    assert.equal(saved,undefined);
+    await page.click('#confirm');
+    await page.click('#done');
+    assert.equal(await interaction,true);
+    assert.match(saved.cards[1].markup,/个人自述/);
+    assert.match(saved.cards[6].markup,/来年，再留一页/);
+    assert.doesNotMatch(JSON.stringify(saved), /2026\.10\.02|10 月 8 日/);
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await interaction.catch(()=>{});
+  }
 });
