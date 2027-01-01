@@ -26,8 +26,8 @@ test('T10a/b/c and thresholds use only human activity, not the presence of telem
   assert.match(plain(r.cards[1].markup), /文字账单/);
   assert.equal(persona(s).axes.length, 4);
   assert.doesNotMatch(reportText(r), /Token|缓存|模型调用|工具调用|开场白|¥|\$/);
-  assert.deepEqual(pages(sample(29, 10), true), ['P1', 'P2', 'P8']);
-  assert.deepEqual(pages(sample(30, 10), false), ['P1', 'P2', 'P4', 'P8']);
+  assert.deepEqual(pages(sample(29, 10), true), ['P1', 'P2', 'P3', 'P8']);
+  assert.deepEqual(pages(sample(30, 10), false), ['P1', 'P2', 'P3', 'P4', 'P8']);
   assert.equal(compose(few, defaults, true, []).cards[0].id, 'mini');
 });
 
@@ -47,7 +47,7 @@ test('T11 switches change the visible dates, times, topics and repeated phrases 
   assert.match(hidden, /2026\.10 – 2026\.12/);
   assert.equal(persona(stats).axes.length, 5);
   assert.throws(() => compose(stats, defaults, false, ['测试词', '代码调试']),
-    { code: 'privacy_blocked', field: '小红书配文 · 自定义词' });
+    { code: 'privacy_blocked', field: '时间演变 · 自定义词' });
   assert.throws(() => compose(stats, { ...defaults, keyword: '远航' }, false, ['远航']),
     { code: 'privacy_blocked', field: '年度封面 · 自定义词' });
 });
@@ -111,6 +111,6 @@ test('the same report is deterministic, with dynamic titles and exactly 3 WeChat
   assert.match(reportText(r), /YOUR 2027 AI PERSONA/);
   assert.match(reportText(r), /2028 上上签/);
   assert.match(r.xhs, /#2027年度总结/);
-  assert.doesNotMatch(reportText(r), /2026|全网|排名|双向奔赴/);
+  assert.doesNotMatch(reportText(r).replace(s.priceDate.slice(0, 7) + ' 价目表', ''), /2026|全网|排名|双向奔赴/);
   assert.equal(r.wechat.split('\n').length, 3);
 });

@@ -92,8 +92,8 @@ test('T12b CLI demo reads no user inputs and writes only PNGs and copy with a dy
   const result = run(root, args);
   assert.equal(result.status, 0, result.stdout);
   const files = await readdir(path);
-  assert.deepEqual(files.sort(), ['2027-01-P1.png', '2027-02-P2.png', '2027-03-P4.png',
-    '2027-04-P8.png', '2027-wechat.txt', '2027-xiaohongshu.txt']);
+  assert.deepEqual(files.sort(), ['2027-01-P1.png', '2027-02-P2.png', '2027-03-P3.png',
+    '2027-04-P4.png', '2027-05-P5.png', '2027-06-P6.png', '2027-07-P7.png', '2027-08-P8.png', '2027-wechat.txt', '2027-xiaohongshu.txt']);
   if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o700);
   for (const name of files) {
     const file = join(path, name);

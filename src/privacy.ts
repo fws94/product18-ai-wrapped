@@ -1,3 +1,4 @@
+import { extraSignal } from './settings.js';
 import { WrappedError, type Signals } from './model.js';
 
 const patterns: [string, RegExp][] = [
@@ -32,9 +33,10 @@ const openings = [
   'please', 'could you', 'can you', 'thank you', 'try again',
 ];
 const topics: [string, RegExp][] = [
+  ['语言翻译', /翻译|译成|translate|translation/u],
   ['代码调试', /代码|调试|报错|重构|单测|测试|debug|\bcode\b|\bbug\b/u],
   ['文字润色', /改写|文章|润色|文案|写作|简洁|rewrite/u],
-  ['知识学习', /讲讲|解释|原理|为什么|学习|explain/u],
+  ['知识学习', /调研|查资料|研究|讲讲|解释|原理|为什么|学习|explain/u],
   ['方案梳理', /规划|方案|计划|排期|\bplan\b/u],
   ['日常生活', /旅行|菜谱|晚饭|健身|电影|餐厅/u],
 ];
@@ -42,8 +44,8 @@ export function signals(text: string): Signals {
   const input = normalized(text).replace(/```[^]*?(?:```|$)/gu, ' ')
     .replace(/<[^>\n]*>/gu, ' ').trim();
   return {
-    polite: /谢谢|感谢|多谢|麻烦|辛苦|请(?!求|假|款)|\b(?:please|thanks?|thank you)\b/u.test(input),
-    correction: /不对|错了|重来|别乱改|再试一次|搞错|不是这个|\b(?:wrong|try again|incorrect)\b/u.test(input),
+    polite: extraSignal('polite', input) || /谢谢|感谢|多谢|麻烦|辛苦|请(?!求|假|款)|\b(?:please|thanks?|thank you)\b/u.test(input),
+    correction: extraSignal('correction', input) || /不对|错了|重来|别乱改|再试一次|搞错|不是这个|\b(?:wrong|try again|incorrect)\b/u.test(input),
     opening: openings.find(prefix => input.startsWith(prefix)),
     topic: topics.find(([, rule]) => rule.test(input))?.[0],
   };

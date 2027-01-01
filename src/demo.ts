@@ -35,7 +35,8 @@ export function* demoLines(year: number) {
       yield response;
       if (n % 4 === 0) {
         yield { ...response, uuid: `extra-${n}`, message: { ...response.message,
-          content: [{ type: 'tool_use', id: `tool-${n}`, name: 'Read', input: { file_path: 'sample.ts' } }] } };
+          content: [{ type: 'tool_use', id: `tool-${n}`, name: ['Read', 'Write', 'Bash', 'Read', 'WebSearch',
+            'Read', 'Bash', 'Agent', 'Write', 'Read'][n / 4 % 10], input: { file_path: 'sample.ts' } }] } };
       }
       n++;
     }

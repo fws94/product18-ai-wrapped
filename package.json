@@ -2,11 +2,11 @@
   "name": "ai-wrapped",
   "version": "0.1.0",
   "private": true,
-  "description": "从本机 Claude Code 日志离线生成中文 AI 年终报告和分享卡片",
+  "description": "从多平台本机日志和导出记录生成中文 AI 年终报告与分享卡片",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22.14"
+    "node": ">=22.16"
   },
   "bin": {
     "ai-wrapped": "bin/ai-wrapped.mjs"
@@ -18,17 +18,26 @@
     "demo": "node bin/ai-wrapped.mjs demo --caller cli",
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
     "test:pty": "npm run build && python3 test/host_pty.py",
-    "test:ccusage": "npm run build && node scripts/check-ccusage.mjs"
+    "test:ccusage": "npm run build && node scripts/check-ccusage.mjs",
+    "bench:codex": "npm run build && node scripts/bench-codex.mjs",
+    "bench:exports": "npm run build && node scripts/bench-exports.mjs",
+    "bench:cursor": "npm run build && node scripts/bench-cursor.mjs"
   },
   "dependencies": {
     "@fontsource-variable/noto-sans-sc": "6.0.2",
     "@fontsource-variable/noto-serif-sc": "6.0.2",
     "@fontsource-variable/space-grotesk": "6.0.2",
-    "playwright-core": "1.66.1"
+    "playwright-core": "1.66.1",
+    "qrcode": "1.5.4",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "@types/qrcode": "1.5.6",
+    "@types/yauzl": "3.4.0",
     "ccusage": "20.1.7",
+    "jsqr": "1.4.0",
+    "pngjs": "7.0.0",
     "typescript": "5.9.3"
   }
 }

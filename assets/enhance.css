@@ -1,0 +1,13 @@
+.gate section { background:#fffefa; border:1px solid #dedad1; border-radius:12px; padding:20px; margin:18px 0 }
+.gate section label,.gate section h2 { font:700 18px var(--song) }
+.gate section p { margin-top:6px; line-height:1.9; color:#56534f }
+.gate textarea,.gate select,.gate input { font:14px/1.65 var(--sans); color:inherit; background:#faf9f5; border:1px solid #d2ccbf; border-radius:6px; padding:6px 10px }
+.gate textarea { margin-top:12px; width:100%; min-height:180px; resize:vertical; padding:14px }
+.gate select,.gate input { width:70% }
+.gate code,.gate pre { white-space:pre-wrap; word-break:break-all; font-size:13px }
+.gate pre { line-height:1.8 }
+.gate .panel p { margin-bottom:6px; overflow-wrap:anywhere }
+.gate button { width:100%; margin-top:10px }
+.gate #decline { color:#393932; border:1px solid #d6d4ca; background:transparent }
+.gate :disabled { cursor:default }
+.gate #notice { margin-top:14px }

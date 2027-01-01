@@ -22,6 +22,11 @@ output/
 private/
 *.local.json
 conversations.json
+conversations-*.json
+frozen_request.json
+*.vscdb*
+*.zip
+*.jsonl.gz
 *.jsonl
 *.jsonl.zst
 ai-wrapped-????/

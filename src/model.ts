@@ -10,6 +10,8 @@ export interface SourceManifest {
   source_id: string;
   adapter_name: string;
   adapter_version: string;
+  confidence?: 'low';
+  external_coverage?: boolean;
   client_version: string | null;
   account_scope: string;
   measurement_tier: Tier | null;
@@ -47,6 +49,7 @@ export interface MessageRecord extends Fact {
   visible_char_count: number;
   content_sha256: string;
   signals?: Signals;
+  model_canonical?: string;
 }
 
 export interface UsageRecord extends Fact {
@@ -67,6 +70,7 @@ export interface UsageRecord extends Fact {
   output_tokens: number;
   reasoning_tokens_included: number | null;
   total_throughput_tokens: number;
+  unattributed_tokens?: number;
   measurement_tier: Tier;
   estimation_method: string | null;
   dedup_status: 'unique' | 'merged' | 'fork_baseline_subtracted';
@@ -82,6 +86,7 @@ export interface ToolEventRecord extends Fact {
 }
 
 export interface Dataset {
+  failedSources?: string[];
   manifests: SourceManifest[];
   messages: MessageRecord[];
   usage: UsageRecord[];
@@ -99,6 +104,8 @@ export class WrappedError extends Error {
 }
 
 export interface Privacy {
+  closing?: string;
+  supplement?: string;
   hideExactDates: boolean;
   hideLateNightTime: boolean;
   hideCatchphrases: boolean;

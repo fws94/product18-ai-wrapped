@@ -57,3 +57,9 @@ button:disabled { cursor:wait; opacity:.65 }
 }
 @media (max-width:600px) { .gallery { grid-template-columns:auto } .frame .card { zoom:.56 } }
 @media (max-width:360px) { .frame .card { zoom:.48 } }
+.panel .letter-label { display: grid; grid-template-columns: minmax(0, 1fr); font-size: 13px }
+.panel textarea, .panel select { border: 1px solid #cecbbf; padding: 7px; border-radius: 6px; background: #fffefa; font: 14px/1.5 var(--sans); color: inherit }
+.panel textarea { resize: vertical; width: 100%; min-height: 72px }
+.panel small { color:#70695f; font-size:12px }
+.panel .actions { position: sticky; bottom: -28px; padding-block: 10px 12px; background: #fffefa }
+.proof details p { margin-top: 8px; color: #585349; overflow-wrap: anywhere }

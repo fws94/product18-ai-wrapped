@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="在自己的电脑上，把分散在不同 AI 工具里的对话做成中文年报卡片。先看合成样例，再决定分享什么。">
+  <title>我和 AI 的这一年 · AI Wrapped</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle fill='%23c53121' r='15' cx='16' cy='16'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 46 38">
+        <circle cx="23" cy="19" r="16" fill="currentColor"/>
+        <ellipse cx="23" cy="19" rx="23" ry="6" fill="none" stroke="#251f1b" stroke-width="1.7" transform="rotate(-26 23 19)"/>
+      </svg>
+      <strong>AI WRAPPED</strong>
+    </div>
+    <a class="source" href="https://github.com/fws94/product18-ai-wrapped" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div class="lede">
+        <p class="kicker">我的 AI 年终报告</p>
+        <h1 id="title">我和 AI 的<br><em>这一年。</em></h1>
+        <p class="intro">你对 AI 说过多少次「谢谢」？最长的一次对话聊了几轮？在自己的电脑上，把散落在不同工具里的记录做成一组年报卡片。</p>
+        <div class="actions">
+          <button type="button" class="primary" data-copy="install">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+              <rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1"/>
+            </svg>
+            复制安装命令
+          </button>
+          <a href="#start">查看步骤 <span aria-hidden="true">↓</span></a>
+        </div>
+        <p class="tip">手机上可把命令发给微信「文件传输助手」，再到电脑端复制运行。</p>
+      </div>
+      <figure aria-label="合成数据生成的样例卡片">
+        <div class="deck">
+          <button type="button" class="front" aria-pressed="true"><img src="samples/P1.webp" width="540" height="720" alt="年度封面"></button>
+          <button type="button" class="right" aria-pressed="false"><img src="samples/P4.webp" width="540" height="720" alt="人机脾气"></button>
+          <button type="button" class="left" aria-pressed="false"><img src="samples/P8.webp" width="540" height="720" alt="年度人格"></button>
+        </div>
+        <figcaption>
+          <button type="button" aria-label="上一张样例" id="prev">←</button>
+          <span>合成样例　/　<b aria-live="polite" id="caption">年度封面</b></span>
+          <button type="button" aria-label="下一张样例" id="next">→</button>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section id="start" aria-labelledby="steps">
+      <div>
+        <h2 id="steps">在电脑上开始</h2>
+        <p>准备好 Git、Node.js 22.16 或更新版本，以及 Chrome、Edge 或 Playwright Chromium。首次安装依赖需要联网。</p>
+      </div>
+      <ol>
+        <li>
+          <h3>安装并预览样例</h3>
+          <p>在终端运行以下命令。演示只用合成数据，不会读取你的对话。</p>
+          <div class="command">
+            <code id="install">git clone https://github.com/fws94/product18-ai-wrapped.git &amp;&amp; cd product18-ai-wrapped &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm run demo -- --preview</code>
+            <button type="button" data-copy="install" aria-label="复制安装与演示命令">复制</button>
+          </div>
+        </li>
+        <li>
+          <h3>生成自己的报告</h3>
+          <p>关闭演示窗口，在同一个终端运行下方命令，读取本机支持的 AI 工具日志。如果只想导入 ChatGPT 或 Claude 网页版的导出包，在命令末尾加上 <code class="option">--input "导出包路径"</code>，换成实际文件路径。</p>
+          <div class="command">
+            <code id="generate">node bin/ai-wrapped.mjs generate --caller cli</code>
+            <button type="button" data-copy="generate" aria-label="复制生成命令">复制</button>
+          </div>
+        </li>
+        <li>
+          <h3>预览后再保存</h3>
+          <p>默认在本机统计。至少有 3 个活跃日、10 次有效提问，就可以生成 3–8 张卡片和两份配文。可以隐藏日期、深夜时刻、话题和口头禅。确认后保存到下载目录，由你决定是否分享。</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+  <footer><span>AI WRAPPED</span><span>本页只展示样例，无需上传对话</span></footer>
+  <div role="status" id="feedback"></div>
+</body>
+</html>
